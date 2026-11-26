@@ -236,6 +236,7 @@ class MainActivity : Activity() {
         "bg" to "背景・透過",
         "size" to "大きさ",
         "fan" to "扇形",
+        "tool" to "ツールバー",
         "calib" to "精度テスト",
         "voice" to "音声入力・AI添削",
         "conv" to "日本語変換",
@@ -265,6 +266,8 @@ class MainActivity : Activity() {
             "bg" -> listOf(if (BgImage.has(this)) "画像あり" else "画像なし",
                 "背景 ${pr.getInt("bg_trans", 0)}%", "キー ${pr.getInt("key_trans", 0)}%").joinToString("・")
             "size" -> "高さ ${pr.getInt("height_pct", 100)}%・片手 ${pr.getInt("onehand_pct", 78)}%"
+            "tool" -> TOOLS.filter { (k, _) -> pr.getString("tb_$k", if (k == "mic") "off" else "on") == "on" }
+                .joinToString("・") { it.second }.ifEmpty { "設定ボタンだけ" }
             "calib" -> pr.getInt("calib_acc", -1).let { if (it < 0) "片手で打って、角度や判定を自動で合わせる" else "前回の正確さ ${it}%" }
             "fan" -> pr.getInt("tilt_deg", 0).let { if (it == 0) "なし" else "${it}°・" + if (pr.getString("tilt_dir", "right") == "left") "左手用" else "右手用" }
             "voice" -> if (pr.getString("gemini_key", "").isNullOrEmpty()) "APIキー未設定" else "APIキー設定済み"
@@ -308,6 +311,7 @@ class MainActivity : Activity() {
                 "voice" -> buildVoice()
                 "conv" -> buildConv()
                 "calib" -> buildCalib()
+                "tool" -> buildTool()
                 "update" -> buildUpdate()
             }
         }
@@ -369,7 +373,8 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(10) })
 
         col.addView(section("設定"))
-        for ((key, title) in pages.filter { it.first != "update" }) col.addView(menuRow(title, summary(key)) { showPage(key) })
+        val micOn = getSharedPreferences("kooky_keyboard", Context.MODE_PRIVATE).getString("tb_mic", "off") == "on"
+        for ((key, title) in pages.filter { it.first != "update" && (micOn || it.first != "voice") }) col.addView(menuRow(title, summary(key)) { showPage(key) })
 
         // 更新（縁・庵と同じく、いちばん下に小さく）
         col.addView(text("更新する　v${currentVersion()}" + if (BuildConfig.IS_BETA) "（ベータ版）" else "", 13f, USUZUMI).apply {
@@ -408,6 +413,27 @@ class MainActivity : Activity() {
         setPadding(dp(12), dp(12), dp(12), dp(12))
         minLines = 2
         gravity = Gravity.TOP
+    }
+
+    // ---------- ツールバー ----------
+    // キーボードの上の段に出すボタンを選ぶ（⚙ 設定はいつも出す）
+    private val TOOLS = listOf(
+        "phrase" to "定型文",
+        "clip" to "貼り付け",
+        "float" to "フローティング",
+        "tilt" to "扇形",
+        "hand" to "片手モード",
+        "mic" to "音声入力"
+    )
+
+    private fun buildTool() {
+        col.addView(note("キーボードの上の段に出すボタンを選びます。⚙（設定）はいつも出ます。切にしたボタンの機能は、ほかの場所からは使えなくなります。")
+            .apply { setPadding(0, dp(4), 0, dp(6)) })
+        for ((k, name) in TOOLS) {
+            col.addView(choice2("tb_$k", if (k == "mic") "off" else "on", listOf("on" to "入", "off" to "切"), name))
+        }
+        col.addView(note("音声入力を入にすると、タップでふつうの音声入力、長押しでAI添削つきの音声入力が使えます（設定の一覧に「音声入力・AI添削」も出ます）。")
+            .apply { setPadding(0, dp(10), 0, 0) })
     }
 
     // ---------- 精度テスト ----------

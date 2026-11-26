@@ -90,6 +90,7 @@ class KookyKeyboardService : InputMethodService() {
             pr.getString("theme", "sumi"),
             pr.getInt("touch_dx", 0), pr.getInt("touch_dy", 0), pr.getInt("flick_rot", 0), pr.getInt("flick_th", 18),
             pr.getBoolean(Calib.PREF_ON, false),
+            listOf("phrase", "clip", "float", "tilt", "hand", "mic").joinToString("") { if (toolOn(it)) "1" else "0" },
             // 移ろいのときは、今の色（墨／白練）も比べる。日の出・日の入りを過ぎたら次に開いたときに切り替わる
             Themes.of(pr.getString("theme", "sumi")).name,
             pr.getInt("accent", 0),
@@ -203,6 +204,12 @@ class KookyKeyboardService : InputMethodService() {
     private var leftStrip: View? = null
     private var rightStrip: View? = null
     private val topIcons = ArrayList<View>()
+
+    // ツールバーに出すボタン（設定の「ツールバー」で選ぶ）。⚙はいつも出す。音声入力は初期で出さない
+    private fun toolOn(name: String) = prefs().getString("tb_$name", if (name == "mic") "off" else "on") == "on"
+    private fun showTool(v: View, name: String) {
+        if (toolOn(name)) topIcons.add(v) else v.visibility = View.GONE
+    }
     private var tabScroll: View? = null
     private var tabsRow: LinearLayout? = null
     private var candScroll: HorizontalScrollView? = null
@@ -262,7 +269,7 @@ class KookyKeyboardService : InputMethodService() {
     }
 
     // 見た目の設定（高さ・色・透過など）が変わったら、表示中のキーボードをすぐ作り直す
-    private val lookKeys = setOf("height_pct", "onehand_pct", "theme", "bg_trans", "key_trans", "bg_image", "bg_crop", "float_pct", "nav_mode", "tilt_deg", "tilt_dir", "tilt_on", "flick_pct", "accent", "touch_dx", "touch_dy", "flick_rot", "flick_th", Calib.PREF_ON)
+    private val lookKeys = setOf("height_pct", "onehand_pct", "theme", "bg_trans", "key_trans", "bg_image", "bg_crop", "float_pct", "nav_mode", "tilt_deg", "tilt_dir", "tilt_on", "flick_pct", "accent", "tb_phrase", "tb_clip", "tb_float", "tb_tilt", "tb_hand", "tb_mic", "touch_dx", "touch_dy", "flick_rot", "flick_th", Calib.PREF_ON)
     private val rebuildLook = Runnable {
         if (isInputViewShown && lookKey() != builtLook) {
             stopRepeat()
@@ -373,7 +380,7 @@ class KookyKeyboardService : InputMethodService() {
         // 定型文パネルの開閉
         val phr = toolKey(R.drawable.ic_kb_phrase) { togglePhrases() }
         top.addView(phr, LinearLayout.LayoutParams(dp(36), match).apply { leftMargin = dp(3) })
-        topIcons.add(phr)
+        showTool(phr, "phrase")
         phraseBtn = phr
 
         // 貼り付け：タップで今コピーしてある文をそのまま貼り付け、長押しでクリップボード（履歴）を開く
@@ -384,26 +391,26 @@ class KookyKeyboardService : InputMethodService() {
             true
         }
         top.addView(clp, LinearLayout.LayoutParams(dp(36), match).apply { leftMargin = dp(3) })
-        topIcons.add(clp)
+        showTool(clp, "clip")
         clipBtn = clp
 
         // フローティングのオン・オフ
         val flt = toolKey(R.drawable.ic_kb_float) { setFloating(!floating) }
         if (floating) flt.background = iconBg(pal.accent, dp(8).toFloat(), R.drawable.ic_kb_float, pal.onAccent)
         top.addView(flt, LinearLayout.LayoutParams(dp(36), match).apply { leftMargin = dp(3) })
-        topIcons.add(flt)
+        showTool(flt, "float")
 
         // キーの角度（扇形）のオン・オフ。オンの間はオレンジ
         val tiltOn = prefs().getBoolean("tilt_on", true) && prefs().getInt("tilt_deg", 0) > 0
         val tlt = toolKey(R.drawable.ic_kb_tilt) { toggleTilt() }
         if (tiltOn) tlt.background = iconBg(pal.accent, dp(8).toFloat(), R.drawable.ic_kb_tilt, pal.onAccent)
         top.addView(tlt, LinearLayout.LayoutParams(dp(36), match).apply { leftMargin = dp(3) })
-        topIcons.add(tlt)
+        showTool(tlt, "tilt")
 
         // 片手モードの切り替え（通常 ⇔ 右寄せ）。フローティング中は使わない
         val hand = toolKey(R.drawable.ic_kb_hand) { setOneHand(if (oneHand == 0) 1 else 0) }
         top.addView(hand, LinearLayout.LayoutParams(dp(36), match).apply { leftMargin = dp(3) })
-        if (!floating) topIcons.add(hand) else hand.visibility = View.GONE
+        if (!floating) showTool(hand, "hand") else hand.visibility = View.GONE
 
         // 🎤 音声入力 → AIでビジネス敬語に添削 → 自動で入力
         // タップ：ふつうの音声入力 ／ 長押し：AIでビジネス敬語に添削して入力
@@ -414,7 +421,7 @@ class KookyKeyboardService : InputMethodService() {
             true
         }
         top.addView(mic, LinearLayout.LayoutParams(dp(36), match).apply { leftMargin = dp(3) })
-        topIcons.add(mic)
+        showTool(mic, "mic")
 
         p.addView(top, LinearLayout.LayoutParams(match, sz(38)))
 
