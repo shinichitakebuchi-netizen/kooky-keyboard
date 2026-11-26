@@ -18,12 +18,25 @@ class FanLayout(context: Context) : LinearLayout(context) {
     var keys: () -> List<View> = { emptyList() }
     // この上に重なっている部品（音声パネルなど）。ここに触れたときは標準の振り分けに任せる
     var overlays: () -> List<View> = { emptyList() }
+    // タッチ位置の補正（px）：精度テストで「いつも右下を押してしまう」などが分かったときに、触れた場所をずらして判定する
+    var shift: () -> Pair<Float, Float> = { 0f to 0f }
 
     private var target: View? = null
     private val rect = Rect()
 
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (!active()) return super.dispatchTouchEvent(ev)
+    override fun dispatchTouchEvent(ev0: MotionEvent): Boolean {
+        val (sx, sy) = shift()
+        val shifted = sx != 0f || sy != 0f
+        if (!active() && !shifted) return super.dispatchTouchEvent(ev0)
+        if (!shifted) return route(ev0)
+        val ev = MotionEvent.obtain(ev0)
+        ev.offsetLocation(sx, sy)
+        val r = route(ev)
+        ev.recycle()
+        return r
+    }
+
+    private fun route(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 target = null

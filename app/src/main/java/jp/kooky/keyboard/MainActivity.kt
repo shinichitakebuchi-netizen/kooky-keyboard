@@ -236,6 +236,7 @@ class MainActivity : Activity() {
         "bg" to "背景・透過",
         "size" to "大きさ",
         "fan" to "扇形",
+        "calib" to "精度テスト",
         "voice" to "音声入力・AI添削",
         "conv" to "日本語変換",
         "update" to "アップデート"
@@ -264,6 +265,7 @@ class MainActivity : Activity() {
             "bg" -> listOf(if (BgImage.has(this)) "画像あり" else "画像なし",
                 "背景 ${pr.getInt("bg_trans", 0)}%", "キー ${pr.getInt("key_trans", 0)}%").joinToString("・")
             "size" -> "高さ ${pr.getInt("height_pct", 100)}%・片手 ${pr.getInt("onehand_pct", 78)}%"
+            "calib" -> pr.getInt("calib_acc", -1).let { if (it < 0) "片手で打って、角度や判定を自動で合わせる" else "前回の正確さ ${it}%" }
             "fan" -> pr.getInt("tilt_deg", 0).let { if (it == 0) "なし" else "${it}°・" + if (pr.getString("tilt_dir", "right") == "left") "左手用" else "右手用" }
             "voice" -> if (pr.getString("gemini_key", "").isNullOrEmpty()) "APIキー未設定" else "APIキー設定済み"
             "conv" -> listOf(if (pr.getBoolean("live_conv", true)) "ライブ変換" else "ライブ変換なし",
@@ -273,6 +275,7 @@ class MainActivity : Activity() {
     }
 
     private fun showPage(p: String) {
+        if (p != "calib") setCalib(false)
         page = p
         stopRollReadout()
         statusText = null
@@ -304,6 +307,7 @@ class MainActivity : Activity() {
                 "phrase" -> buildPhrase()
                 "voice" -> buildVoice()
                 "conv" -> buildConv()
+                "calib" -> buildCalib()
                 "update" -> buildUpdate()
             }
         }
@@ -405,6 +409,122 @@ class MainActivity : Activity() {
         setPadding(dp(12), dp(12), dp(12), dp(12))
         minLines = 2
         gravity = Gravity.TOP
+    }
+
+    // ---------- 精度テスト ----------
+    // お手本の文を片手で打ってもらい、キーボードが残したタッチの記録から、ミスの種類を調べて調整値を自動で変える
+    private var calibIdx = -1          // 打っている文の番号（-1：始める前、SENTENCES.size：終わり）
+    private var calibBackup: Map<String, Int>? = null
+
+    private fun setCalib(on: Boolean) {
+        getSharedPreferences("kooky_keyboard", Context.MODE_PRIVATE).edit().putBoolean(Calib.PREF_ON, on).apply()
+    }
+
+    private fun buildCalib() {
+        val pr = getSharedPreferences("kooky_keyboard", Context.MODE_PRIVATE)
+        val n = Calib.SENTENCES.size
+        when {
+            calibIdx < 0 -> {
+                col.addView(note("ふだんどおり片手でスマホを持って、表示される${n}つの文を綴で打ってください。間違えたら ⌫ で直してかまいません。" +
+                    "テストの間はフリックで打ちます（同じキーを続けてタップしても文字は変わりません）。変換はしなくて大丈夫です。")
+                    .apply { setPadding(0, dp(4), 0, 0) })
+                col.addView(note("打ち終わると、どんなミスが多かったかを調べて、タッチ位置の補正・フリックの向き・フリックの距離・扇形の角度を自動で調整します。")
+                    .apply { setPadding(0, dp(8), 0, 0) })
+                if (!isSelected()) col.addView(text("いま選ばれているキーボードが綴ではありません。「はじめに」で綴に切り替えてから始めてください。", 13f, SHU)
+                    .apply { setPadding(0, dp(12), 0, 0) })
+                col.addView(button("はじめる", SHU) {
+                    Calib.clear(this)
+                    calibIdx = 0
+                    Calib.add(this, "S", 0)
+                    setCalib(true)
+                    showPage("calib")
+                }, blockParams())
+                // 調整値を初期に戻す
+                col.addView(label("今の調整値"))
+                col.addView(note("タッチ位置 左右 ${pr.getInt("touch_dx", 0)}dp・上下 ${pr.getInt("touch_dy", 0)}dp ／ フリックの回転 ${pr.getInt("flick_rot", 0)}° ／ フリックの距離 ${pr.getInt("flick_th", 18)}dp ／ 扇形 ${pr.getInt("tilt_deg", 0)}°")
+                    .apply { setPadding(0, dp(4), 0, 0) })
+                col.addView(button("調整値を初期に戻す", KEYC) {
+                    pr.edit().remove("touch_dx").remove("touch_dy").remove("flick_rot").remove("flick_th").apply()
+                    toast("タッチ位置・フリックの回転・距離を初期に戻したよ（扇形の角度はそのまま）")
+                    showPage("calib")
+                }, blockParams())
+            }
+            calibIdx < n -> {
+                setCalib(true)
+                col.addView(text("${calibIdx + 1} / $n", 13f, USUZUMI).apply { setPadding(0, dp(6), 0, 0) })
+                col.addView(text(Calib.SENTENCES[calibIdx], 22f, KINARI).apply {
+                    typeface = MINCHO
+                    setPadding(0, dp(10), 0, dp(6))
+                })
+                val f = testField()
+                (f as EditText).hint = "ここに上の文を打つ"
+                col.addView(f, blockParams())
+                f.requestFocus()
+                col.addView(button(if (calibIdx + 1 < n) "次の文へ" else "結果を見る", SHU) {
+                    calibIdx++
+                    if (calibIdx < n) Calib.add(this, "S", calibIdx) else setCalib(false)
+                    showPage("calib")
+                }, blockParams())
+                col.addView(button("やめる", KEYC) {
+                    calibIdx = -1
+                    setCalib(false)
+                    showPage("calib")
+                }, blockParams())
+            }
+            else -> {
+                val r = Calib.analyze(this)
+                if (r == null || r.total < 10) {
+                    col.addView(note("記録が少なくて調べられませんでした。綴のキーボードで打ったか確かめて、もう一度試してください。")
+                        .apply { setPadding(0, dp(8), 0, 0) })
+                } else {
+                    // 調整値を反映（元の値を覚えておいて、元に戻せるように）
+                    if (calibBackup == null) {
+                        calibBackup = r.newValues.keys.associateWith { k ->
+                            pr.getInt(k, when (k) { "flick_th" -> 18; else -> 0 })
+                        }
+                        val ed = pr.edit()
+                        for ((k, v) in r.newValues) ed.putInt(k, v)
+                        ed.putInt("calib_acc", r.accuracy)
+                        ed.apply()
+                    }
+                    col.addView(text("正確さ ${r.accuracy}%", 26f, KINARI).apply {
+                        typeface = MINCHO_BOLD
+                        setPadding(0, dp(8), 0, 0)
+                    })
+                    col.addView(note("${r.total}文字のうち ${r.ok}文字が正しく打てました（⌫ で直したものも、ミスとして数えています）。"))
+                    col.addView(label("ミスの内訳"))
+                    fun row(name: String, n: Int, sub: String = "") {
+                        val rw = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            setPadding(0, dp(10), 0, dp(10))
+                            background = hairlineBottom(true)
+                        }
+                        rw.addView(text(name + if (sub.isNotEmpty()) "（$sub）" else "", 14f, KINARI), LinearLayout.LayoutParams(0, wrap, 1f))
+                        rw.addView(text("${n}回", 14f, if (n > 0) SHU else USUZUMI))
+                        col.addView(rw)
+                    }
+                    row("となりのキーを押した", r.keyMiss, if (r.missDirText.isNotEmpty() && r.missDirText != "中心") "${r.missDirText}にずれがち" else "")
+                    row("フリックの向きちがい", r.flickDir)
+                    row("フリックが短くてタップになった", r.flickShort)
+                    row("タップのつもりがフリックになった", r.flickAccident)
+                    col.addView(label("自動で調整したこと"))
+                    for (l in r.lines) col.addView(note("・$l").apply { setPadding(0, dp(6), 0, 0) })
+                    if (r.newValues.isEmpty()) col.addView(note("今の設定で合っていたので、何も変えていません。").apply { setPadding(0, dp(8), 0, 0) })
+                    else col.addView(button("調整を元に戻す", KEYC) {
+                        val ed = pr.edit()
+                        for ((k, v) in calibBackup ?: emptyMap()) ed.putInt(k, v)
+                        ed.apply()
+                        toast("テスト前の値に戻したよ")
+                    }, blockParams())
+                }
+                col.addView(button("もう一度テストする", SHU) {
+                    calibIdx = -1
+                    calibBackup = null
+                    showPage("calib")
+                }, blockParams())
+                col.addView(note("調整したあとにもう一度テストすると、さらに細かく合わせられます。").apply { setPadding(0, dp(8), 0, 0) })
+            }
+        }
     }
 
     // ---------- はじめに ----------
@@ -957,6 +1077,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        setCalib(false)
         stopRollReadout()
         super.onPause()
     }
@@ -964,6 +1085,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (page == "size") rollText?.let { startRollReadout(it) }
+        if (page == "calib" && calibIdx in Calib.SENTENCES.indices) setCalib(true)
         refreshUiColors()
         updateMicStatus()
         updateStatus()

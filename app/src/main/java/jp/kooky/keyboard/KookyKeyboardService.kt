@@ -88,6 +88,8 @@ class KookyKeyboardService : InputMethodService() {
             pr.getInt("height_pct", 100).coerceIn(70, 150),
             pr.getInt("onehand_pct", 78).coerceIn(55, 95),
             pr.getString("theme", "sumi"),
+            pr.getInt("touch_dx", 0), pr.getInt("touch_dy", 0), pr.getInt("flick_rot", 0), pr.getInt("flick_th", 18),
+            pr.getBoolean(Calib.PREF_ON, false),
             // 移ろいのときは、今の色（墨／白練）も比べる。日の出・日の入りを過ぎたら次に開いたときに切り替わる
             Themes.of(pr.getString("theme", "sumi")).name,
             pr.getInt("accent", 0),
@@ -260,7 +262,7 @@ class KookyKeyboardService : InputMethodService() {
     }
 
     // 見た目の設定（高さ・色・透過など）が変わったら、表示中のキーボードをすぐ作り直す
-    private val lookKeys = setOf("height_pct", "onehand_pct", "theme", "bg_trans", "key_trans", "bg_image", "bg_crop", "float_pct", "nav_mode", "tilt_deg", "tilt_dir", "tilt_on", "flick_pct", "accent")
+    private val lookKeys = setOf("height_pct", "onehand_pct", "theme", "bg_trans", "key_trans", "bg_image", "bg_crop", "float_pct", "nav_mode", "tilt_deg", "tilt_dir", "tilt_on", "flick_pct", "accent", "touch_dx", "touch_dy", "flick_rot", "flick_th", Calib.PREF_ON)
     private val rebuildLook = Runnable {
         if (isInputViewShown && lookKey() != builtLook) {
             stopRepeat()
@@ -279,6 +281,8 @@ class KookyKeyboardService : InputMethodService() {
     }
 
     override fun onCreateInputView(): View {
+        calibKeys.clear()
+        calibDumped = false
         stopRepeat()
         categories = store.load()
         oneHand = prefs().getInt("one_hand", 0)
@@ -463,6 +467,10 @@ class KookyKeyboardService : InputMethodService() {
         body.active = { flickAngle.isNotEmpty() }
         body.keys = { tiltKeys(body) }
         body.overlays = { listOfNotNull(voicePanel, listScroll, symPanel) }
+        // タッチ位置の補正（精度テストで決まる。dp → px。マイナスは左・上へずらして判定する）
+        val sdx = prefs().getInt("touch_dx", 0) * resources.displayMetrics.density
+        val sdy = prefs().getInt("touch_dy", 0) * resources.displayMetrics.density
+        body.shift = { sdx to sdy }
         applyTilt(body)
 
         p.addView(bodyFrame, LinearLayout.LayoutParams(match, sz(208)).apply { topMargin = dp(2) })
@@ -520,6 +528,34 @@ class KookyKeyboardService : InputMethodService() {
 
     // 扇形にしたときの、キーごとの列の向き（度）。フリックの方向判定に使う
     private val flickAngle = HashMap<View, Float>()
+
+    // ---------- 精度テストで決まる調整値（設定の「精度テスト」） ----------
+    // flick_th：フリックと判定する距離(dp)　flick_rot：フリックの向きの回転(度)　touch_dx/dy：タッチ位置の補正(dp)
+    private fun flickTh() = dp(prefs().getInt("flick_th", 18).coerceIn(10, 32)).toFloat()
+    private fun flickRot() = prefs().getInt("flick_rot", 0).coerceIn(-30, 30).toFloat()
+
+    // テスト中の記録：キーの位置の一覧（キーボードを作るたびに作り直す）
+    private val calibKeys = ArrayList<Pair<View, Array<String>>>()
+    private var calibDumped = false
+    private fun calibOn() = Calib.on(this)
+
+    private fun dumpCalibMap() {
+        if (calibDumped) return
+        calibDumped = true
+        val body = keysRow ?: return
+        val loc = IntArray(2)
+        body.getLocationOnScreen(loc)
+        val leftHand = when (oneHand) { 2 -> true; 1 -> false; else -> prefs().getString("tilt_dir", "right") == "left" }
+        Calib.add(this, "M", loc[0], loc[0] + body.width, resources.displayMetrics.density,
+            if (flickAngle.isEmpty()) 0 else prefs().getInt("tilt_deg", 0), if (leftHand) "left" else "right",
+            prefs().getInt("touch_dx", 0), prefs().getInt("touch_dy", 0), prefs().getInt("flick_rot", 0), prefs().getInt("flick_th", 18))
+        for ((k, chars) in calibKeys) {
+            if (!k.isShown) continue
+            k.getLocationOnScreen(loc)
+            val w = k.width * k.scaleX; val h = k.height * k.scaleY
+            Calib.add(this, "K", chars.joinToString("|"), loc[0] + w / 2, loc[1] + h / 2, w, h)
+        }
+    }
 
     private fun applyTilt(body: LinearLayout) {
         flickAngle.clear()
@@ -1438,10 +1474,14 @@ class KookyKeyboardService : InputMethodService() {
             k.text = labelFn()
             onLong?.invoke()
         }
-        val th = dp(18).toFloat()
+        calibKeys.add(k to chars)
+        val th = flickTh()
+        var tx = 0f
+        var ty = 0f
+        fun angDeg() = (flickAngle[k] ?: 0f) + flickRot()
         fun dir(x: Float, y: Float): Int {
-            // 扇形のときは、キーの列の向きに合わせてフリックの上下左右も回す
-            val ang = Math.toRadians((flickAngle[k] ?: 0f).toDouble())
+            // 扇形のときは、キーの列の向きに合わせてフリックの上下左右も回す（精度テストで決まった回転も足す）
+            val ang = Math.toRadians(angDeg().toDouble())
             val rx = x - x0
             val ry = y - y0
             val dx = (rx * Math.cos(ang) + ry * Math.sin(ang)).toFloat()
@@ -1461,6 +1501,14 @@ class KookyKeyboardService : InputMethodService() {
                 MotionEvent.ACTION_DOWN -> {
                     x0 = e.x
                     y0 = e.y
+                    // 精度テスト中：触れた場所を画面の座標で覚えておく
+                    if (calibOn()) {
+                        dumpCalibMap()
+                        val loc = IntArray(2)
+                        k.getLocationOnScreen(loc)
+                        tx = loc[0] + e.x * k.scaleX
+                        ty = loc[1] + e.y * k.scaleY
+                    }
                     longFired = false
                     v.isPressed = true
                     v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -1481,6 +1529,13 @@ class KookyKeyboardService : InputMethodService() {
                     if (longFired) return@setOnTouchListener true
                     val d = dir(e.x, e.y)
                     val c = chars[d]
+                    if (calibOn()) {
+                        val loc = IntArray(2)
+                        k.getLocationOnScreen(loc)
+                        Calib.add(this, "E", chars.joinToString("|"), d, c, tx, ty,
+                            loc[0] + k.width * k.scaleX / 2, loc[1] + k.height * k.scaleY / 2,
+                            e.x - x0, e.y - y0, angDeg(), k.scaleX)
+                    }
                     if (c.isNotEmpty()) onInput(c, d == 0)
                 }
                 MotionEvent.ACTION_CANCEL -> {
@@ -1579,8 +1634,9 @@ class KookyKeyboardService : InputMethodService() {
 
     // 入力欄の下線つき文字を更新（候補選択中は候補＋残りを表示）
     // 入力のしかた（設定）：フリック入力／同じキーの連続タップで文字を切り替える（あ→い→う）
-    private fun flickOn() = prefs().getBoolean("flick_on", true)
-    private fun toggleOn() = prefs().getBoolean("toggle_on", true)
+    // 精度テスト中は、フリックで打つ（同じキーを続けてタップしても文字は切り替えない）
+    private fun flickOn() = calibOn() || prefs().getBoolean("flick_on", true)
+    private fun toggleOn() = !calibOn() && prefs().getBoolean("toggle_on", true)
 
     // ライブ変換：打っている途中から、読み全体を変換した結果を入力欄に出す
     private fun liveOn() = prefs().getBoolean("live_conv", true)
@@ -2431,6 +2487,7 @@ class KookyKeyboardService : InputMethodService() {
     }
 
     private fun backspace() {
+        if (calibOn()) Calib.add(this, "B")
         if (composing.isNotEmpty()) {
             if (sel >= 0) {
                 sel = -1
