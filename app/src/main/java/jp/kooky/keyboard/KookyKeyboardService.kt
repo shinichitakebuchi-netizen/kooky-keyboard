@@ -90,7 +90,7 @@ class KookyKeyboardService : InputMethodService() {
             pr.getString("theme", "sumi"),
             pr.getInt("touch_dx", 0), pr.getInt("touch_dy", 0), pr.getInt("flick_rot", 0), pr.getInt("flick_th", 18),
             pr.getBoolean(Calib.PREF_ON, false),
-            listOf("phrase", "clip", "float", "tilt", "hand", "mic").joinToString("") { if (toolOn(it)) "1" else "0" },
+            listOf("phrase", "clip", "selall", "float", "tilt", "hand", "mic").joinToString("") { if (toolOn(it)) "1" else "0" },
             // 移ろいのときは、今の色（墨／白練）も比べる。日の出・日の入りを過ぎたら次に開いたときに切り替わる
             Themes.of(pr.getString("theme", "sumi")).name,
             pr.getInt("accent", 0),
@@ -269,7 +269,7 @@ class KookyKeyboardService : InputMethodService() {
     }
 
     // 見た目の設定（高さ・色・透過など）が変わったら、表示中のキーボードをすぐ作り直す
-    private val lookKeys = setOf("height_pct", "onehand_pct", "theme", "bg_trans", "key_trans", "bg_image", "bg_crop", "float_pct", "nav_mode", "tilt_deg", "tilt_dir", "tilt_on", "flick_pct", "accent", "tb_phrase", "tb_clip", "tb_float", "tb_tilt", "tb_hand", "tb_mic", "touch_dx", "touch_dy", "flick_rot", "flick_th", Calib.PREF_ON)
+    private val lookKeys = setOf("height_pct", "onehand_pct", "theme", "bg_trans", "key_trans", "bg_image", "bg_crop", "float_pct", "nav_mode", "tilt_deg", "tilt_dir", "tilt_on", "flick_pct", "accent", "tb_phrase", "tb_clip", "tb_selall", "tb_float", "tb_tilt", "tb_hand", "tb_mic", "touch_dx", "touch_dy", "flick_rot", "flick_th", Calib.PREF_ON)
     private val rebuildLook = Runnable {
         if (isInputViewShown && lookKey() != builtLook) {
             stopRepeat()
@@ -392,6 +392,15 @@ class KookyKeyboardService : InputMethodService() {
         }
         top.addView(clp, LinearLayout.LayoutParams(dp(36), match).apply { leftMargin = dp(3) })
         showTool(clp, "clip")
+
+        // 全て選択：入力欄の文をまるごと選ぶ（入力中の文字は確定してから）
+        val sla = toolKey(R.drawable.ic_kb_selall) {
+            commitAll()
+            resetToggle()
+            currentInputConnection?.performContextMenuAction(android.R.id.selectAll)
+        }
+        top.addView(sla, LinearLayout.LayoutParams(dp(36), match).apply { leftMargin = dp(3) })
+        showTool(sla, "selall")
         clipBtn = clp
 
         // フローティングのオン・オフ

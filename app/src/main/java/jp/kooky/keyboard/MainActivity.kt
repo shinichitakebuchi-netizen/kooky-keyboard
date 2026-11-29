@@ -420,6 +420,7 @@ class MainActivity : Activity() {
     private val TOOLS = listOf(
         "phrase" to "定型文",
         "clip" to "貼り付け",
+        "selall" to "全て選択",
         "float" to "フローティング",
         "tilt" to "扇形",
         "hand" to "片手モード",
