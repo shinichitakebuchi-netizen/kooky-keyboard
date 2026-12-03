@@ -11,8 +11,8 @@ android {
         applicationId = "jp.kooky.keyboard"
         minSdk = 26
         targetSdk = 34
-        versionCode = 75
-        versionName = "0.75"
+        versionCode = 76
+        versionName = "0.76"
 
         // ベータ版（知人への配布用）は gradle assembleDebug -Pbeta でビルドする
         val beta = project.hasProperty("beta")
@@ -27,6 +27,22 @@ android {
 
     buildFeatures {
         buildConfig = true
+    }
+
+    // 2つのアプリを同じコードから作る
+    //  wa    … 綴（和のデザイン）。アプリID jp.kooky.keyboard
+    //  spell … Spell（Apple風のデザイン）。アプリID jp.kooky.spell（綴とは別のアプリとして並べて入る）
+    flavorDimensions += "style"
+    productFlavors {
+        create("wa") {
+            dimension = "style"
+            buildConfigField("boolean", "APPLE", "false")
+        }
+        create("spell") {
+            dimension = "style"
+            applicationId = "jp.kooky.spell"
+            buildConfigField("boolean", "APPLE", "true")
+        }
     }
 
     // 毎回同じ鍵で署名して、上書きインストールできるようにする

@@ -42,15 +42,21 @@ class Palette(
     val onAccent: Int,
     // 和の見た目（角をほぼ四角に・細い罫線・明朝の文字）
     val wa: Boolean = false,
-    val line: Int = 0
+    val line: Int = 0,
+    // Apple風（Spell）：キーは塗りと下の薄い影、⌫や空白などは灰色のキー（fn）
+    val apple: Boolean = false,
+    val fn: Int = 0
 ) {
     // 明るい地の配色か（ナビゲーションバーのアイコンや波紋の色に使う）
-    val light: Boolean get() = name == "light" || name == "kinari"
+    val light: Boolean get() = name == "light" || name == "kinari" || name == "ios_light"
 
-    // 差し色だけ入れ替えたもの。差し色の上の文字は、墨と白練のうち見やすいほう
+    // ⌫・空白・改行などのキーの色
+    val fnKey: Int get() = if (fn != 0) fn else key
+
+    // 差し色だけ入れ替えたもの。差し色の上の文字は、墨と白練のうち見やすいほう（Apple風は白）
     fun withAccent(c: Int): Palette {
-        val on = if (contrast(c, Iro.SUMI) >= contrast(c, Iro.SHIRONERI)) Iro.SUMI else Iro.SHIRONERI
-        return Palette(name, label, bg, card, key, c or (0xFF shl 24), text, sub, on, wa, line)
+        val on = if (apple) Color.WHITE else if (contrast(c, Iro.SUMI) >= contrast(c, Iro.SHIRONERI)) Iro.SUMI else Iro.SHIRONERI
+        return Palette(name, label, bg, card, key, c or (0xFF shl 24), text, sub, on, wa, line, apple, fn)
     }
 }
 
@@ -100,9 +106,63 @@ object Themes {
     // 移ろい：日の出から日の入りまで白練、それ以外は墨
     const val UTSUROI = "utsuroi"
 
-    fun of(name: String?): Palette =
-        if (name == UTSUROI) (if (ThemeClock.isDay()) KINARI else SUMI)
-        else ALL.firstOrNull { it.name == name } ?: SUMI
+    // ---------- Apple風（Spell）：iOSのキーボードに寄せた色 ----------
+    // 地・キー（白）・灰色のキー・文字・補足・改行キー（システムブルー）・キーの下の影
+    val IOS_LIGHT = Palette(
+        "ios_light", "ライト",
+        Color.parseColor("#D1D4DA"), Color.parseColor("#D1D4DA"), Color.WHITE,
+        Color.parseColor("#007AFF"), Color.BLACK, Color.parseColor("#8A8A8E"), Color.WHITE,
+        line = Color.parseColor("#898A8D"), apple = true, fn = Color.parseColor("#ABB1BA")
+    )
+    val IOS_DARK = Palette(
+        "ios_dark", "ダーク",
+        Color.parseColor("#2B2B2D"), Color.parseColor("#2B2B2D"), Color.parseColor("#6B6B6E"),
+        Color.parseColor("#0A84FF"), Color.WHITE, Color.parseColor("#98989F"), Color.WHITE,
+        line = Color.parseColor("#141414"), apple = true, fn = Color.parseColor("#464649")
+    )
+    // 自動：端末のダークモードに合わせる（キーボード・設定画面が開くときに入れる）
+    const val IOS_AUTO = "ios_auto"
+    @Volatile var systemDark = false
+
+    // Apple風のアクセントカラー（名前, ライト, ダーク）：Edge と同じ10色
+    val APPLE_ACCENTS = listOf(
+        Triple("ブルー", 0xFF007AFF.toInt(), 0xFF0A84FF.toInt()),
+        Triple("インディゴ", 0xFF5856D6.toInt(), 0xFF5E5CE6.toInt()),
+        Triple("パープル", 0xFFAF52DE.toInt(), 0xFFBF5AF2.toInt()),
+        Triple("ピンク", 0xFFFF2D55.toInt(), 0xFFFF375F.toInt()),
+        Triple("レッド", 0xFFFF3B30.toInt(), 0xFFFF453A.toInt()),
+        Triple("オレンジ", 0xFFFF9500.toInt(), 0xFFFF9F0A.toInt()),
+        Triple("イエロー", 0xFFFFCC00.toInt(), 0xFFFFD60A.toInt()),
+        Triple("グリーン", 0xFF34C759.toInt(), 0xFF30D158.toInt()),
+        Triple("ティール", 0xFF30B0C7.toInt(), 0xFF40C8E0.toInt()),
+        Triple("グラファイト", 0xFF8E8E93.toInt(), 0xFF98989D.toInt())
+    )
+
+    // 初期の配色（綴は墨、Spell は自動）
+    val DEFAULT: String = if (BuildConfig.APPLE) IOS_AUTO else "sumi"
+
+    fun of(name: String?): Palette = when (name) {
+        UTSUROI -> if (ThemeClock.isDay()) KINARI else SUMI
+        IOS_AUTO -> if (systemDark) IOS_DARK else IOS_LIGHT
+        IOS_LIGHT.name -> IOS_LIGHT
+        IOS_DARK.name -> IOS_DARK
+        else -> ALL.firstOrNull { it.name == name } ?: (if (BuildConfig.APPLE) (if (systemDark) IOS_DARK else IOS_LIGHT) else SUMI)
+    }
+
+    // キーボードの配色＋差し色（綴：accent の色。Spell：accent_i の番号）
+    fun current(ctx: android.content.Context): Palette {
+        systemDark = (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val pr = ctx.getSharedPreferences("kooky_keyboard", android.content.Context.MODE_PRIVATE)
+        val p = of(pr.getString("theme", DEFAULT))
+        return if (BuildConfig.APPLE) {
+            val a = APPLE_ACCENTS.getOrElse(pr.getInt("accent_i", 0)) { APPLE_ACCENTS[0] }
+            p.withAccent(if (p.light) a.second else a.third)
+        } else {
+            val a = pr.getInt("accent", 0)
+            if (a != 0) p.withAccent(a) else p
+        }
+    }
 }
 
 // 日本の伝統色（色名は「日本の内装材料辞典 › 日本の色 › 伝統色」、値は Wikipedia「Traditional colors of Japan」、鴇色のみ irocore.com）

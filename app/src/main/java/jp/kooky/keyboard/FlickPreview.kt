@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.view.View
 
 // 設定画面の「フリックの向きの見本」
@@ -61,7 +62,7 @@ class FlickPreview(context: Context) : View(context), SharedPreferences.OnShared
 
     // 設定の「文字」で選んだフォントを、描く文字に当てる（変わったときだけ読み直す）
     private fun applyFont() {
-        val tf = AppFonts.typeface(context, AppFonts.current(context))
+        val tf = if (BuildConfig.APPLE) (try { context.resources.getFont(R.font.inter) } catch (e: Exception) { Typeface.DEFAULT }) else AppFonts.typeface(context, AppFonts.current(context))
         textPaint.typeface = tf
         subPaint.typeface = tf
         degPaint.typeface = tf
@@ -69,13 +70,14 @@ class FlickPreview(context: Context) : View(context), SharedPreferences.OnShared
 
     override fun onDraw(canvas: Canvas) {
         // 設定画面と同じく、墨（ダーク）／白練（ライト）
-        val light = Themes.of(prefs.getString("theme", "sumi")).name == "kinari"
-        textPaint.color = if (light) Iro.AI else Iro.TORINOKO
-        val sub = if (light) Iro.RIKYUNEZUMI else Iro.KAMENOZOKI_70
+        val apple = BuildConfig.APPLE
+        val light = if (apple) Themes.current(context).light else Themes.of(prefs.getString("theme", "sumi")).name == "kinari"
+        textPaint.color = if (apple) (if (light) Color.BLACK else Color.WHITE) else if (light) Iro.AI else Iro.TORINOKO
+        val sub = if (apple) (if (light) 0x993C3C43.toInt() else 0x99EBEBF5.toInt()) else if (light) Iro.RIKYUNEZUMI else Iro.KAMENOZOKI_70
         subPaint.color = sub
         linePaint.color = sub
         headPaint.color = sub
-        canvas.drawColor(if (light) Iro.SHIRONERI else Iro.SUMI)
+        canvas.drawColor(if (apple) (if (light) Color.WHITE else 0xFF1C1C1E.toInt()) else if (light) Iro.SHIRONERI else Iro.SUMI)
         val deg = prefs.getInt("tilt_deg", 0).coerceIn(0, 12)
         val on = prefs.getBoolean("tilt_on", true) && deg > 0
         val left = prefs.getString("tilt_dir", "right") == "left"

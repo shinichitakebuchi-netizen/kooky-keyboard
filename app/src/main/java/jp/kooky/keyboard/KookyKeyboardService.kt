@@ -87,13 +87,13 @@ class KookyKeyboardService : InputMethodService() {
         return listOf(
             pr.getInt("height_pct", 100).coerceIn(70, 150),
             pr.getInt("onehand_pct", 78).coerceIn(55, 95),
-            pr.getString("theme", "sumi"),
+            pr.getString("theme", Themes.DEFAULT),
             pr.getInt("touch_dx", 0), pr.getInt("touch_dy", 0), pr.getInt("flick_rot", 0), pr.getInt("flick_th", 18),
             pr.getBoolean(Calib.PREF_ON, false),
             listOf("phrase", "clip", "selall", "float", "tilt", "hand", "mic").joinToString("") { if (toolOn(it)) "1" else "0" },
             // 移ろいのときは、今の色（墨／白練）も比べる。日の出・日の入りを過ぎたら次に開いたときに切り替わる
-            Themes.of(pr.getString("theme", "sumi")).name,
-            pr.getInt("accent", 0),
+            Themes.current(this).name,
+            pr.getInt("accent", 0), pr.getInt("accent_i", 0),
             pr.getInt("bg_trans", 0).coerceIn(0, 90),
             pr.getInt("key_trans", 0).coerceIn(0, 90),
             pr.getLong("bg_image", 0L),
@@ -144,6 +144,7 @@ class KookyKeyboardService : InputMethodService() {
     private fun press(color: Int, radius: Float): Drawable {
         val light = pal.light
         val rip = if (light) 0x22000000 else 0x33FFFFFF
+        if (pal.apple) return applePress(color, rip)
         if (!pal.wa) return Ui.pressable(keyColor(color), radius, rip)
         // 和の配色：角はほぼ四角、キーには細い罫線（朱・透明のものは線なし）
         val d = GradientDrawable().apply {
@@ -152,6 +153,20 @@ class KookyKeyboardService : InputMethodService() {
             if (color == pal.key || color == pal.card) setStroke(maxOf(1, dp(1) / 2), keyColor(pal.line))
         }
         return RippleDrawable(ColorStateList.valueOf(rip), d, null)
+    }
+
+    // Apple風（Spell）のキー：角丸5dp、下に1dpの薄い影。ツールバーなど地と同じ色のものは、影も塗りもなし
+    private fun applePress(color: Int, rip: Int): Drawable {
+        val r = dp(5).toFloat()
+        if (color == pal.bg || color == pal.card || color == Color.TRANSPARENT) {
+            return RippleDrawable(ColorStateList.valueOf(rip), null,
+                GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = r })
+        }
+        val shadow = GradientDrawable().apply { setColor(keyColor(pal.line)); cornerRadius = r }
+        val face = GradientDrawable().apply { setColor(keyColor(color)); cornerRadius = r }
+        val ld = LayerDrawable(arrayOf(shadow, face))
+        ld.setLayerInset(1, 0, 0, 0, maxOf(1, dp(1)))
+        return RippleDrawable(ColorStateList.valueOf(rip), ld, null)
     }
 
     // キーボードの文字は端末の標準（ゴシック）。設定の「文字」は設定画面だけに効く
@@ -269,7 +284,7 @@ class KookyKeyboardService : InputMethodService() {
     }
 
     // 見た目の設定（高さ・色・透過など）が変わったら、表示中のキーボードをすぐ作り直す
-    private val lookKeys = setOf("height_pct", "onehand_pct", "theme", "bg_trans", "key_trans", "bg_image", "bg_crop", "float_pct", "nav_mode", "tilt_deg", "tilt_dir", "tilt_on", "flick_pct", "accent", "tb_phrase", "tb_clip", "tb_selall", "tb_float", "tb_tilt", "tb_hand", "tb_mic", "touch_dx", "touch_dy", "flick_rot", "flick_th", Calib.PREF_ON)
+    private val lookKeys = setOf("height_pct", "onehand_pct", "theme", "bg_trans", "key_trans", "bg_image", "bg_crop", "float_pct", "nav_mode", "tilt_deg", "tilt_dir", "tilt_on", "flick_pct", "accent", "accent_i", "tb_phrase", "tb_clip", "tb_selall", "tb_float", "tb_tilt", "tb_hand", "tb_mic", "touch_dx", "touch_dy", "flick_rot", "flick_th", Calib.PREF_ON)
     private val rebuildLook = Runnable {
         if (isInputViewShown && lookKey() != builtLook) {
             stopRepeat()
@@ -298,11 +313,8 @@ class KookyKeyboardService : InputMethodService() {
         floatArea = null
         heightPct = prefs().getInt("height_pct", 100).coerceIn(70, 150)
         oneHandPct = prefs().getInt("onehand_pct", 78).coerceIn(55, 95)
-        pal = Themes.of(prefs().getString("theme", "sumi")).let {
-            // 差し色（設定の「差し色」。0＝配色の標準のまま）
-            val a = prefs().getInt("accent", 0)
-            if (a != 0) it.withAccent(a) else it
-        }
+        // 配色＋差し色（綴：伝統色の差し色／Spell：アクセントカラー・外観は端末のダークモードに合わせることもできる）
+        pal = Themes.current(this)
         bgTrans = prefs().getInt("bg_trans", 0).coerceIn(0, 90)
         keyTrans = prefs().getInt("key_trans", 0).coerceIn(0, 90)
         builtLook = lookKey()
@@ -1042,20 +1054,20 @@ class KookyKeyboardService : InputMethodService() {
     private fun leftColumn(): View {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        col.addView(key("", pal.key).apply {
-            background = iconBg(pal.key, dp(8).toFloat(), R.drawable.ic_kb_undo, pal.text)
+        col.addView(key("", pal.fnKey).apply {
+            background = iconBg(pal.fnKey, dp(8).toFloat(), R.drawable.ic_kb_undo, pal.text)
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 undo()
             }
         }, colParams())
 
-        col.addView(key("", pal.key).apply {
-            background = iconBg(pal.key, dp(8).toFloat(), R.drawable.ic_kb_left, pal.text)
+        col.addView(key("", pal.fnKey).apply {
+            background = iconBg(pal.fnKey, dp(8).toFloat(), R.drawable.ic_kb_left, pal.text)
             repeatable(this) { cursor(KeyEvent.KEYCODE_DPAD_LEFT) }
         }, colParams())
 
-        col.addView(key("@", pal.key).apply {
+        col.addView(key("@", pal.fnKey).apply {
             textSize = 19f
             setOnClickListener {
                 commitAll()
@@ -1066,7 +1078,7 @@ class KookyKeyboardService : InputMethodService() {
 
         // 入力切替：あ → A → 1 → あ…（定型文を表示中なら直前の入力モードに戻る）
         // 長押し：キーボードの切り替え
-        val mk = key("", pal.key).apply {
+        val mk = key("", pal.fnKey).apply {
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 switchMode()
@@ -1089,17 +1101,17 @@ class KookyKeyboardService : InputMethodService() {
     private fun rightColumn(): View {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        col.addView(key("", pal.key).apply {
-            background = iconBg(pal.key, dp(8).toFloat(), R.drawable.ic_kb_back, pal.text)
+        col.addView(key("", pal.fnKey).apply {
+            background = iconBg(pal.fnKey, dp(8).toFloat(), R.drawable.ic_kb_back, pal.text)
             repeatable(this) { backspace() }
         }, colParams())
 
-        col.addView(key("", pal.key).apply {
-            background = iconBg(pal.key, dp(8).toFloat(), R.drawable.ic_kb_right, pal.text)
+        col.addView(key("", pal.fnKey).apply {
+            background = iconBg(pal.fnKey, dp(8).toFloat(), R.drawable.ic_kb_right, pal.text)
             repeatable(this) { cursor(KeyEvent.KEYCODE_DPAD_RIGHT) }
         }, colParams())
 
-        val sp = key("", pal.key).apply {
+        val sp = key("", pal.fnKey).apply {
             setOnClickListener { space(it) }
         }
         col.addView(sp, colParams())
@@ -1795,8 +1807,8 @@ class KookyKeyboardService : InputMethodService() {
         spaceKey?.apply {
             text = if (active) "変換" else ""
             textSize = 14f
-            background = if (active) press(pal.key, dp(8).toFloat())
-            else iconBg(pal.key, dp(8).toFloat(), R.drawable.ic_kb_space, pal.text)
+            background = if (active) press(pal.fnKey, dp(8).toFloat())
+            else iconBg(pal.fnKey, dp(8).toFloat(), R.drawable.ic_kb_space, pal.text)
         }
         for (ek in enterKeys) {
             ek.text = if (active) "確定" else ""

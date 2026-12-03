@@ -59,14 +59,20 @@ jobs:
           mkdir -p app/src/main/assets
           python3 tools/build_dict.py /tmp/mozc/src/data/dictionary_oss app/src/main/assets/dict.db app/src/main/assets/conn.bin
 
+      # 綴（wa）と Spell（spell）の2つを作る。綴はこれまでどおり app-debug.apk、Spell は spell.apk の名前で置く
       - name: Build debug APK
-        run: gradle assembleDebug --no-daemon
+        run: |
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/wa/debug/app-wa-debug.apk app-debug.apk
+          cp app/build/outputs/apk/spell/debug/app-spell-debug.apk spell.apk
 
       - name: Upload APK (artifact)
         uses: actions/upload-artifact@v4
         with:
           name: kooky-keyboard-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: |
+            app-debug.apk
+            spell.apk
 
       # アプリのアップデートボタンから直接ダウンロードできるようにReleaseへ置く
       - name: Publish APK to Release
@@ -74,15 +80,17 @@ jobs:
         with:
           tag_name: latest
           name: Latest build
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: |
+            app-debug.apk
+            spell.apk
 
       # ---- ベータ版（知人への配布用）----
       # コミットメッセージに [beta] が入っているとき、または手動実行のときだけ公開リポジトリに置く
       - name: Build beta APK
         if: env.BETA_TOKEN != '' && (contains(github.event.head_commit.message, '[beta]') || github.event_name == 'workflow_dispatch')
         run: |
-          gradle assembleDebug -Pbeta --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk kooky-keyboard-beta.apk
+          gradle assembleWaDebug -Pbeta --no-daemon
+          cp app/build/outputs/apk/wa/debug/app-wa-debug.apk kooky-keyboard-beta.apk
 
       - name: Publish beta APK
         if: env.BETA_TOKEN != '' && (contains(github.event.head_commit.message, '[beta]') || github.event_name == 'workflow_dispatch')

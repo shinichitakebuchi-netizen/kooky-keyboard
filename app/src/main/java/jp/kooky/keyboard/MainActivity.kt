@@ -65,23 +65,44 @@ class MainActivity : Activity() {
     private var SUMI = Iro.SUMI               // 背景
     private var KINARI = Iro.TORINOKO         // 文字（主）
     private var USUZUMI = Iro.KAMENOZOKI_70   // 文字（補足）
-    private val LINE_C = Iro.RIKYUNEZUMI      // 罫線・枠線
+    private var LINE_C = Iro.RIKYUNEZUMI      // 罫線・枠線
     private var lightUi = false
+
+    // ---------- Spell（Apple風）のとき ----------
+    // iOS の設定アプリに寄せる：灰色の地に、角丸のまとまり（セル）。見出しは小さな灰色、説明はまとまりの下
+    private val APPLE = BuildConfig.APPLE
+    private var RAISED = Color.WHITE          // セルの地
+    private var FILL = 0x1F767680             // セグメント・ステッパーの地
+    private val inter: Typeface by lazy { try { resources.getFont(R.font.inter) } catch (e: Exception) { Typeface.DEFAULT } }
+    private val interBold: Typeface by lazy { Typeface.create(inter, Typeface.BOLD) }
     private var SHU = Iro.BENIHI              // 見出し・強調：差し色（設定の「差し色」。初期値は紅緋）
-    private val ACTIVE = Iro.WAKATAKE         // 稼働中：若竹色
+    private var ACTIVE = Iro.WAKATAKE         // 稼働中：若竹色（Spell は緑）
     // 部品の目印（色としては使わない。CARD＝入力欄、KEYC＝枠だけのボタン）
     private val CARD = 0x01000001
     private val KEYC = 0x01000002
     // 文字のフォント（設定の「文字」で選ぶ。0=明朝（標準） 1=Kaisei Tokumin 2=Yuji Syuku）
     private var fontIdx = 0
-    private val MINCHO: Typeface get() = AppFonts.typeface(this, fontIdx)
-    private val MINCHO_BOLD: Typeface get() = AppFonts.bold(this, fontIdx)
+    private val MINCHO: Typeface get() = if (APPLE) inter else AppFonts.typeface(this, fontIdx)
+    private val MINCHO_BOLD: Typeface get() = if (APPLE) interBold else AppFonts.bold(this, fontIdx)
+
+    // 画面の文字にまとめてフォントを当てる（綴：選んだフォント／Spell：Inter ＋ 日本語は端末の標準）
+    private fun applyFont(v: View) {
+        if (!APPLE) { AppFonts.apply(v, this, fontIdx); return }
+        fun walk(x: View) {
+            if (x is TextView && x.tag != AppFonts.KEEP) x.typeface = if (x.typeface?.isBold == true) interBold else inter
+            if (x is ViewGroup) for (i in 0 until x.childCount) walk(x.getChildAt(i))
+        }
+        walk(v)
+    }
 
     // 表題の右の「● 状態」
     private var topState: Pair<TextView, View>? = null
 
     // 面：角はほぼ四角（2dp）。朱→生成りの塗り、ボタン→細い枠、入力欄→ごく薄い面＋細い枠
-    private fun box(color: Int, r: Float): GradientDrawable = GradientDrawable().apply {
+    private fun box(color: Int, r: Float): GradientDrawable = if (APPLE) GradientDrawable().apply {
+        cornerRadius = dp(10).toFloat()
+        setColor(when (color) { SHU -> SHU; KEYC, CARD -> RAISED; else -> color })
+    } else GradientDrawable().apply {
         cornerRadius = dp(2).toFloat()
         when (color) {
             SHU -> setColor(KINARI)
@@ -103,6 +124,7 @@ class MainActivity : Activity() {
 
     // スライダー：2dpの線（未選択＝利休鼠、選択＝鳥の子色）と、背景色の丸（直径16dp・鳥の子色の1.5dp枠）だけ
     private fun SeekBar.sumi() {
+        if (APPLE) { ios(); return }
         val bgLine = GradientDrawable().apply { setColor(LINE_C) }
         val fgLine = ClipDrawable(GradientDrawable().apply { setColor(KINARI) }, Gravity.START, ClipDrawable.HORIZONTAL)
         val track = LayerDrawable(arrayOf(bgLine, fgLine))
@@ -123,6 +145,150 @@ class MainActivity : Activity() {
         background = null
     }
 
+    // iOS のスライダー：4dpの線（左は差し色）と、白い丸（直径26dp）
+    private fun SeekBar.ios() {
+        val bgLine = GradientDrawable().apply { setColor(if (lightUi) 0xFFE3E3E8.toInt() else 0xFF39393D.toInt()); cornerRadius = dp(2).toFloat() }
+        val fgLine = ClipDrawable(GradientDrawable().apply { setColor(SHU); cornerRadius = dp(2).toFloat() }, Gravity.START, ClipDrawable.HORIZONTAL)
+        val track = LayerDrawable(arrayOf(bgLine, fgLine))
+        track.setId(0, android.R.id.background)
+        track.setId(1, android.R.id.progress)
+        for (i in 0..1) {
+            track.setLayerGravity(i, Gravity.CENTER_VERTICAL or Gravity.FILL_HORIZONTAL)
+            track.setLayerHeight(i, dp(4))
+        }
+        progressDrawable = track
+        thumb = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.WHITE)
+            setStroke(maxOf(1, dp(1) / 2), 0x33000000)
+            setSize(dp(26), dp(26))
+        }
+        splitTrack = false
+        background = null
+    }
+
+    // iOS のスイッチ（51×31dp）。オンは緑、オフは灰色
+    private inner class IosSwitch(var checked: Boolean, val onChange: (Boolean) -> Unit) : View(this@MainActivity) {
+        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        init { setOnClickListener { checked = !checked; invalidate(); onChange(checked) } }
+        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(dp(51), dp(31))
+        override fun onDraw(c: android.graphics.Canvas) {
+            val w = width.toFloat(); val h = height.toFloat(); val r = h / 2
+            p.color = if (checked) ACTIVE else if (lightUi) 0xFFE9E9EA.toInt() else 0xFF39393D.toInt()
+            c.drawRoundRect(0f, 0f, w, h, r, r, p)
+            val k = r - dp(2)
+            val cx = if (checked) w - r else r
+            p.color = 0x22000000
+            c.drawCircle(cx, r + dp(1), k, p)
+            p.color = Color.WHITE
+            c.drawCircle(cx, r, k, p)
+        }
+    }
+
+    // まとまり（セル）の目印。ページを作り終えたら、続いているセルを角丸の箱にまとめる
+    private val CELL = "cell"
+    private val CELL_TILE = "cellt"
+
+    private fun groupCells(c: LinearLayout) {
+        if (!APPLE) return
+        val kids = (0 until c.childCount).map { c.getChildAt(it) }
+        c.removeAllViews()
+        var g: LinearLayout? = null
+        for (v in kids) {
+            if (v.tag == CELL || v.tag == CELL_TILE) {
+                if (g == null) {
+                    g = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = GradientDrawable().apply { setColor(RAISED); cornerRadius = dp(12).toFloat() }
+                        clipToOutline = true
+                    }
+                    c.addView(g, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(8) })
+                } else {
+                    // 区切り線（左に余白。アイコン付きの行はアイコンの右から）
+                    g.addView(View(this).apply { setBackgroundColor(LINE_C) },
+                        LinearLayout.LayoutParams(match, maxOf(1, dp(1) / 2)).apply { leftMargin = dp(if (v.tag == CELL_TILE) 59 else 16) })
+                }
+                g.addView(v, LinearLayout.LayoutParams(match, wrap))
+            } else {
+                g = null
+                c.addView(v)
+            }
+        }
+    }
+
+    // 色付きの角丸アイコン（iOS の設定アプリの左のアイコン）
+    private fun tile(color: Int, glyph: String, size: Int = 29) = TextView(this).apply {
+        text = glyph
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        textSize = size * 0.45f
+        typeface = interBold
+        tag = AppFonts.KEEP
+        background = GradientDrawable().apply { setColor(color); cornerRadius = dp(size) * 0.23f }
+        layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
+    }
+
+    // 一覧の各ページのアイコン（色, 記号）
+    private fun tileFor(key: String): Pair<Int, String> = when (key) {
+        "start" -> 0xFF8E8E93.toInt() to "i"
+        "phrase" -> 0xFF34C759.toInt() to "≡"
+        "tone" -> 0xFF5856D6.toInt() to "◐"
+        "font" -> 0xFF5856D6.toInt() to "A"
+        "bg" -> 0xFF30B0C7.toInt() to "▣"
+        "size" -> 0xFF007AFF.toInt() to "↕"
+        "fan" -> 0xFFFF9500.toInt() to "◠"
+        "tool" -> 0xFF8E8E93.toInt() to "⚙"
+        "calib" -> 0xFFFF2D55.toInt() to "◎"
+        "voice" -> 0xFFFF3B30.toInt() to "♪"
+        "conv" -> 0xFFAF52DE.toInt() to "あ"
+        else -> 0xFF007AFF.toInt() to "↑"
+    }
+
+    // iOS のセグメンテッドコントロール
+    private fun segmented(items: List<String>, selected: () -> Int, onPick: (Int) -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply { setColor(FILL); cornerRadius = dp(9).toFloat() }
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+        val tvs = ArrayList<TextView>()
+        fun paint() {
+            val now = selected()
+            tvs.forEachIndexed { i, tv ->
+                tv.background = if (i == now) GradientDrawable().apply {
+                    setColor(if (lightUi) Color.WHITE else 0xFF636366.toInt()); cornerRadius = dp(7).toFloat()
+                } else null
+                tv.typeface = if (i == now) interBold else inter
+            }
+        }
+        items.forEachIndexed { i, t ->
+            val tv = text(t, 13f, KINARI).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setOnClickListener { onPick(i); paint() }
+            }
+            tvs.add(tv)
+            row.addView(tv, LinearLayout.LayoutParams(0, dp(30), 1f))
+        }
+        paint()
+        return row
+    }
+
+    // iOS のステッパー（− ＋）
+    private fun stepper(onMinus: () -> Unit, onPlus: () -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply { setColor(FILL); cornerRadius = dp(8).toFloat() }
+        }
+        row.addView(text("−", 20f, KINARI).apply { gravity = Gravity.CENTER; setOnClickListener { onMinus() } },
+            LinearLayout.LayoutParams(dp(46), dp(32)))
+        row.addView(View(this).apply { setBackgroundColor(LINE_C) }, LinearLayout.LayoutParams(maxOf(1, dp(1) / 2), dp(18)))
+        row.addView(text("＋", 18f, KINARI).apply { gravity = Gravity.CENTER; setOnClickListener { onPlus() } },
+            LinearLayout.LayoutParams(dp(46), dp(32)))
+        return row
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         fontIdx = AppFonts.current(this)
@@ -137,6 +303,7 @@ class MainActivity : Activity() {
         col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(28), dp(36), dp(28), dp(32))
+            if (APPLE) setPadding(dp(16), dp(8), dp(16), dp(32))
         }
         scrollView.addView(col)
         setContentView(scrollView)
@@ -146,20 +313,33 @@ class MainActivity : Activity() {
 
     // 見出し・強調の色は、キーボードと同じ差し色（選んでいなければ紅緋）
     private fun accentNow(): Int {
+        if (APPLE) return Themes.current(this).accent
         val a = getSharedPreferences("kooky_keyboard", Context.MODE_PRIVATE).getInt("accent", 0)
         return if (a == 0) Iro.BENIHI else a or (0xFF shl 24)
     }
 
     // ライトにするか：配色が白練、または移ろいの昼
     private fun wantLight(): Boolean =
-        Themes.of(getSharedPreferences("kooky_keyboard", Context.MODE_PRIVATE).getString("theme", "sumi")).name == "kinari"
+        if (APPLE) Themes.current(this).light
+        else Themes.of(getSharedPreferences("kooky_keyboard", Context.MODE_PRIVATE).getString("theme", Themes.DEFAULT)).name == "kinari"
 
     private fun applyUiColors() {
         SHU = accentNow()
         lightUi = wantLight()
-        SUMI = if (lightUi) Iro.SHIRONERI else Iro.SUMI
-        KINARI = if (lightUi) Iro.AI else Iro.TORINOKO
-        USUZUMI = if (lightUi) Iro.RIKYUNEZUMI else Iro.KAMENOZOKI_70
+        if (APPLE) {
+            // iOS のシステムカラー（ライト／ダーク）
+            SUMI = if (lightUi) 0xFFF2F2F7.toInt() else Color.BLACK
+            RAISED = if (lightUi) Color.WHITE else 0xFF1C1C1E.toInt()
+            KINARI = if (lightUi) Color.BLACK else Color.WHITE
+            USUZUMI = if (lightUi) 0x993C3C43.toInt() else 0x99EBEBF5.toInt()
+            LINE_C = if (lightUi) 0xFFC6C6C8.toInt() else 0xFF38383A.toInt()
+            FILL = if (lightUi) 0x1F767680 else 0x3D767680
+            ACTIVE = if (lightUi) 0xFF34C759.toInt() else 0xFF30D158.toInt()
+        } else {
+            SUMI = if (lightUi) Iro.SHIRONERI else Iro.SUMI
+            KINARI = if (lightUi) Iro.AI else Iro.TORINOKO
+            USUZUMI = if (lightUi) Iro.RIKYUNEZUMI else Iro.KAMENOZOKI_70
+        }
         window.statusBarColor = SUMI
         window.navigationBarColor = SUMI
         // ライトのときはステータスバー・ナビゲーションバーのアイコンを暗い色に
@@ -228,11 +408,11 @@ class MainActivity : Activity() {
 
     // 各ページの名前（メニューの見出し・説明）
     // 設定の階層（庵と同じく、一覧 → 各ページ）
-    private val pages = listOf(
+    private val pages = listOfNotNull(
         "start" to "はじめに",
         "phrase" to "定型文",
-        "tone" to "色合い",
-        "font" to "文字",
+        "tone" to (if (BuildConfig.APPLE) "外観" else "色合い"),
+        if (BuildConfig.APPLE) null else "font" to "文字",
         "bg" to "背景・透過",
         "size" to "大きさ",
         "fan" to "扇形",
@@ -255,8 +435,12 @@ class MainActivity : Activity() {
                 else -> "使用中"
             }
             "phrase" -> "${cats.size}カテゴリ・${cats.sumOf { it.phrases.size }}件"
-            "tone" -> {
-                val t = pr.getString("theme", "sumi")
+            "tone" -> if (APPLE) {
+                val t = pr.getString("theme", Themes.DEFAULT)
+                val mode = when (t) { Themes.IOS_LIGHT.name -> "ライト"; Themes.IOS_DARK.name -> "ダーク"; else -> "自動" }
+                mode + "・" + Themes.APPLE_ACCENTS.getOrElse(pr.getInt("accent_i", 0)) { Themes.APPLE_ACCENTS[0] }.first
+            } else {
+                val t = pr.getString("theme", Themes.DEFAULT)
                 val name = if (t == Themes.UTSUROI) "移ろい" else Themes.of(t).label
                 val a = pr.getInt("accent", 0)
                 val an = if (a == 0) "紅緋" else Iro.PRESETS.firstOrNull { (it.second and 0xFFFFFF) == (a and 0xFFFFFF) }?.first ?: "#" + String.format("%06X", a and 0xFFFFFF)
@@ -294,7 +478,7 @@ class MainActivity : Activity() {
         if (p in LOOK_PAGES) {
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
             val root = buildLookRoot(p)
-            AppFonts.apply(root, this, fontIdx)
+            applyFont(root)
             setContentView(root)
             return
         }
@@ -315,9 +499,10 @@ class MainActivity : Activity() {
                 "update" -> buildUpdate()
             }
         }
+        groupCells(col)
         updateStatus()
         updateMicStatus()
-        AppFonts.apply(col, this, fontIdx)
+        applyFont(col)
     }
 
     @Deprecated("Deprecated in Java")
@@ -327,6 +512,23 @@ class MainActivity : Activity() {
 
     // ページの上（庵と同じ）：‹　設定（一覧へ戻る）・閉じる　＋ 差し色の見出し
     private fun pageHeader(c: LinearLayout, title: String) {
+        if (APPLE) {
+            // iOS のナビゲーションバー：‹ 設定　　タイトル　　完了
+            val nav = android.widget.FrameLayout(this)
+            nav.addView(text("‹ 設定", 17f, SHU).apply {
+                setPadding(0, dp(10), dp(12), dp(10))
+                setOnClickListener { showPage("top") }
+            }, android.widget.FrameLayout.LayoutParams(wrap, wrap, Gravity.START or Gravity.CENTER_VERTICAL))
+            nav.addView(text(title, 17f, KINARI, bold = true).apply { typeface = interBold },
+                android.widget.FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER))
+            nav.addView(text("完了", 17f, SHU, bold = true).apply {
+                typeface = interBold
+                setPadding(dp(12), dp(10), 0, dp(10))
+                setOnClickListener { finish() }
+            }, android.widget.FrameLayout.LayoutParams(wrap, wrap, Gravity.END or Gravity.CENTER_VERTICAL))
+            c.addView(nav, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(8) })
+            return
+        }
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -347,8 +549,8 @@ class MainActivity : Activity() {
         setOnClickListener { finish() }
     }
 
-    // 小見出し（庵の label と同じ）：鳥の子色 15sp
-    private fun label(t: String) = text(t, 15f, KINARI).apply {
+    // 小見出し（庵の label と同じ）：鳥の子色 15sp。Spell はまとまりの上の小さな見出し
+    private fun label(t: String) = if (APPLE) section(t) else text(t, 15f, KINARI).apply {
         layoutParams = LinearLayout.LayoutParams(wrap, wrap).apply {
             topMargin = dp(18)
             bottomMargin = dp(2)
@@ -356,6 +558,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildTop() {
+        if (APPLE) { buildTopApple(); return }
         // 表題：綴　つづり　　　　　閉じる（庵と同じ）
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -374,7 +577,7 @@ class MainActivity : Activity() {
 
         col.addView(section("設定"))
         val micOn = getSharedPreferences("kooky_keyboard", Context.MODE_PRIVATE).getString("tb_mic", "off") == "on"
-        for ((key, title) in pages.filter { it.first != "update" && (micOn || it.first != "voice") }) col.addView(menuRow(title, summary(key)) { showPage(key) })
+        for ((key, title) in pages.filter { it.first != "update" && (micOn || it.first != "voice") }) col.addView(menuRow(title, summary(key), key) { showPage(key) })
 
         // 更新（縁・庵と同じく、いちばん下に小さく）
         col.addView(text("更新する　v${currentVersion()}" + if (BuildConfig.IS_BETA) "（ベータ版）" else "", 13f, USUZUMI).apply {
@@ -388,8 +591,91 @@ class MainActivity : Activity() {
         })
     }
 
+    // ---------- Spell の一覧（iOS の設定アプリの形） ----------
+    private fun buildTopApple() {
+        val micOn = getSharedPreferences("kooky_keyboard", Context.MODE_PRIVATE).getString("tb_mic", "off") == "on"
+        // 右上：完了
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        bar.addView(text("完了", 17f, SHU, bold = true).apply {
+            setPadding(dp(8), dp(6), dp(4), dp(6))
+            setOnClickListener { finish() }
+        })
+        col.addView(bar)
+        col.addView(text("Spell", 34f, KINARI).apply {
+            typeface = interBold
+            setPadding(dp(4), dp(2), 0, dp(10))
+        })
+        // 状態のまとまり：アイコン・名前・ひとこと／使えるかどうか
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            tag = CELL
+        }
+        card.addView(tile(0xFF5856D6.toInt(), "S", 56))
+        val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
+        names.addView(text("Spell", 20f, KINARI, bold = true).apply { typeface = interBold })
+        names.addView(text("片手で、すばやく、きれいに綴る。", 13f, USUZUMI))
+        card.addView(names, LinearLayout.LayoutParams(0, wrap, 1f))
+        col.addView(card)
+        val stRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            tag = CELL
+        }
+        val dot = View(this)
+        stRow.addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)))
+        val stText = text("", 15f, KINARI).apply { setPadding(dp(10), 0, 0, 0) }
+        stRow.addView(stText, LinearLayout.LayoutParams(0, wrap, 1f))
+        col.addView(stRow)
+        topState = stText to dot
+        col.addView(note("キーボードの見た目と入力を整えます。変えた内容はすぐにキーボードに反映されます。"))
+
+        fun group(title: String, keys: List<String>) {
+            col.addView(section(title))
+            for (k in keys) {
+                if (k == "voice" && !micOn) continue
+                val t = pages.firstOrNull { it.first == k }?.second ?: continue
+                col.addView(menuRow(t, summary(k), k) { showPage(k) })
+            }
+        }
+        group("入力", listOf("phrase", "conv", "voice"))
+        group("キーボード", listOf("tone", "bg", "size", "fan", "tool"))
+        group("その他", listOf("calib", "start"))
+        col.addView(section(""))
+        col.addView(menuRow("ソフトウェア・アップデート", "v${currentVersion()}", "update") { openUpdatePage() })
+        col.addView(note("Inter（SIL Open Font License 1.1）を使っています。").apply { setPadding(dp(16), dp(7), dp(16), dp(24)) })
+    }
+
     // メニューの1行：罫線で区切るだけ（箱は使わない）
-    private fun menuRow(title: String, sub: String, onClick: () -> Unit): View {
+    private fun menuRow(title: String, sub: String, key: String = "", onClick: () -> Unit): View {
+        if (APPLE) {
+            // iOS：アイコン・名前・今の値・›
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(9), dp(16), dp(9))
+                minimumHeight = dp(44)
+                tag = if (key.isEmpty()) CELL else CELL_TILE
+                setOnClickListener { onClick() }
+            }
+            if (key.isNotEmpty()) {
+                val (c, g) = tileFor(key)
+                row.addView(tile(c, g))
+                row.addView(View(this), LinearLayout.LayoutParams(dp(14), 1))
+            }
+            row.addView(text(title, 17f, KINARI).apply { maxLines = 1 }, LinearLayout.LayoutParams(wrap, wrap))
+            row.addView(text(sub, 15f, USUZUMI).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                gravity = Gravity.END
+                setPadding(dp(12), 0, dp(8), 0)
+            }, LinearLayout.LayoutParams(0, wrap, 1f))
+            row.addView(text("›", 22f, USUZUMI))
+            return row
+        }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -409,7 +695,8 @@ class MainActivity : Activity() {
         hint = "ここで試し打ち"
         setTextColor(KINARI)
         setHintTextColor(USUZUMI)
-        background = box(CARD, dp(10).toFloat())
+        background = if (APPLE) null else box(CARD, dp(10).toFloat())
+        if (APPLE) tag = CELL
         setPadding(dp(12), dp(12), dp(12), dp(12))
         minLines = 2
         gravity = Gravity.TOP
@@ -613,13 +900,21 @@ class MainActivity : Activity() {
         sv.addView(c)
         frame.addView(sv, LinearLayout.LayoutParams(match, 0, 1f))
 
+        if (APPLE) c.setPadding(dp(16), dp(8), dp(16), dp(32))
         pageHeader(c, pages.firstOrNull { it.first == sub }?.second ?: "")
         c.addView(note("試し打ち欄をタップしてキーボードを出したまま調整すると、その場で反映されます。")
             .apply { setPadding(0, dp(4), 0, 0) })
         c.addView(testField(), blockParams())
 
         when (sub) {
-            "tone" -> {
+            "tone" -> if (APPLE) {
+                c.addView(section("外観"))
+                c.addView(themePicker())
+                c.addView(note("「自動」は端末のダークモードに合わせて、ライトとダークを切り替えます。"))
+                c.addView(section("アクセントカラー"))
+                c.addView(accentPicker())
+                c.addView(note("改行キー・選んでいる変換候補・オンのボタン・設定画面の文字ボタンなどの色です。"))
+            } else {
                 c.addView(label("配色"))
                 c.addView(themePicker(), blockParams())
                 c.addView(label("差し色"))
@@ -710,6 +1005,7 @@ class MainActivity : Activity() {
             }
         }
 
+        groupCells(c)
         // 確認用の背景：キーボードはこの上に重なる
         frame.addView(previewBackdrop(), LinearLayout.LayoutParams(match, dp(320)))
         return frame
@@ -1139,7 +1435,11 @@ class MainActivity : Activity() {
     private fun updateStatus() {
         topState?.let { (t, dot) ->
             val ok = isEnabled() && isSelected()
-            t.text = when {
+            t.text = if (APPLE) when {
+                !isEnabled() -> "オフ（「はじめに」で有効にしてください）"
+                !isSelected() -> "有効（キーボードを切り替えると使えます）"
+                else -> "使用中"
+            } else when {
                 !isEnabled() -> "未設定"
                 !isSelected() -> "待機中"
                 else -> "使用中"
@@ -1477,10 +1777,16 @@ class MainActivity : Activity() {
     }
 
     // 補足の文：薄墨・小さめ・行間ゆったり
-    private fun note(s: String) = text(s, 12f, USUZUMI)
+    private fun note(s: String) = if (APPLE) text(s, 13f, USUZUMI).apply {
+        setLineSpacing(0f, 1.15f)
+        setPadding(dp(16), dp(7), dp(16), 0)
+    } else text(s, 12f, USUZUMI)
 
     // 見出し：明朝・朱・字間あり＋下に細い罫線
-    private fun section(s: String) = text(s, 15f, SHU).apply {
+    private fun section(s: String) = if (APPLE) text(s, 13f, USUZUMI).apply {
+        setPadding(dp(16), if (s.isEmpty()) dp(20) else dp(26), dp(16), if (s.isEmpty()) 0 else dp(7))
+        layoutParams = LinearLayout.LayoutParams(match, wrap)
+    } else text(s, 15f, SHU).apply {
         typeface = MINCHO
         letterSpacing = 0.27f
         background = hairlineBottom(false)
@@ -1489,7 +1795,19 @@ class MainActivity : Activity() {
     }
 
     // ボタン：主（SHU を渡したもの）は生成りの塗り、ほかは細い枠だけ
-    private fun button(label: String, color: Int, onClick: () -> Unit) = TextView(this).apply {
+    private fun button(label: String, color: Int, onClick: () -> Unit) = if (APPLE) TextView(this).apply {
+        // iOS：文字だけのボタン行（差し色）
+        text = label
+        textSize = 17f
+        setTextColor(SHU)
+        gravity = Gravity.CENTER_VERTICAL
+        minHeight = dp(44)
+        setPadding(dp(16), dp(10), dp(16), dp(10))
+        if (color == SHU) typeface = interBold
+        background = RippleDrawable(ColorStateList.valueOf(0x22888888), null, ColorDrawable(Color.WHITE))
+        tag = CELL
+        setOnClickListener { onClick() }
+    } else TextView(this).apply {
         text = label
         textSize = 14f
         gravity = Gravity.CENTER
@@ -1515,6 +1833,34 @@ class MainActivity : Activity() {
     private fun choice2(key: String, def: String, opts: List<Pair<String, String>>, title: String = ""): View {
         val prefs = getSharedPreferences("kooky_keyboard", Context.MODE_PRIVATE)
         // 入／切（庵と同じ）：左に名前、右に「入　/　切」。行全体を押して切り替え、下に細い罫線
+        if (APPLE && opts.map { it.first } == listOf("on", "off")) {
+            // iOS：名前とスイッチの行（行全体を押しても切り替わる）
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(6), dp(16), dp(6))
+                minimumHeight = dp(44)
+                tag = CELL
+            }
+            row.addView(text(title, 17f, KINARI), LinearLayout.LayoutParams(0, wrap, 1f))
+            val sw = IosSwitch(prefs.getString(key, def) == "on") { v -> prefs.edit().putString(key, if (v) "on" else "off").apply() }
+            row.addView(sw)
+            row.setOnClickListener { sw.performClick() }
+            return row
+        }
+        if (APPLE) {
+            // iOS：セグメンテッドコントロール
+            val wrapBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+                tag = CELL
+            }
+            if (title.isNotEmpty()) wrapBox.addView(text(title, 15f, KINARI).apply { setPadding(0, 0, 0, dp(8)) })
+            wrapBox.addView(segmented(opts.map { it.second }, { opts.indexOfFirst { it.first == prefs.getString(key, def) } }) { i ->
+                prefs.edit().putString(key, opts[i].first).apply()
+            }, LinearLayout.LayoutParams(match, wrap))
+            return wrapBox
+        }
         if (opts.map { it.first } == listOf("on", "off")) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1610,8 +1956,9 @@ class MainActivity : Activity() {
             background = hairlineBottom(true)
             setPadding(0, dp(10), 0, dp(8))
         }
+        if (APPLE) { box.background = null; box.setPadding(dp(16), dp(10), dp(16), dp(8)); box.tag = CELL }
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        head.addView(text("角度", 14f, KINARI), LinearLayout.LayoutParams(0, wrap, 1f))
+        head.addView(text("角度", if (APPLE) 17f else 14f, KINARI), LinearLayout.LayoutParams(0, wrap, 1f))
         val vt = text("", 14f, SHU, bold = true)
         head.addView(vt)
         box.addView(head)
@@ -1631,7 +1978,7 @@ class MainActivity : Activity() {
             })
         }
         box.addView(bar, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(4) })
-        box.addView(text("なしに戻す", 11f, USUZUMI).apply {
+        box.addView(text("なしに戻す", if (APPLE) 13f else 11f, if (APPLE) SHU else USUZUMI).apply {
             setPadding(0, dp(4), 0, dp(4))
             setOnClickListener { bar.progress = 0 }
         })
@@ -1687,6 +2034,7 @@ class MainActivity : Activity() {
     // 差し色の選択（縁と同じ）：18色を6色ずつ3行。丸い色見本の下に小さく色名、選択中は鳥の子色の細い輪
     // 下に「#」＋6桁の色コードを入れて「適用」もできる。「配色の標準」で選んだ配色のもとの色に戻す
     private fun accentPicker(): View {
+        if (APPLE) return accentPickerApple()
         val prefs = getSharedPreferences("kooky_keyboard", Context.MODE_PRIVATE)
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val cells = ArrayList<Triple<View, TextView, Int>>()
@@ -1769,8 +2117,60 @@ class MainActivity : Activity() {
         return box
     }
 
+    // Spell のアクセントカラー：Edge と同じ10色を5つずつ2行（選択中は外側に輪）
+    private fun accentPickerApple(): View {
+        val prefs = getSharedPreferences("kooky_keyboard", Context.MODE_PRIVATE)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            tag = CELL
+        }
+        Themes.APPLE_ACCENTS.chunked(5).forEachIndexed { r, row ->
+            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.forEachIndexed { cI, (name, light, darkC) ->
+                val i = r * 5 + cI
+                val col = if (lightUi) light else darkC
+                val on = i == prefs.getInt("accent_i", 0)
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(0, dp(6), 0, dp(6))
+                    setOnClickListener {
+                        prefs.edit().putInt("accent_i", i).apply()
+                        refreshUiColors()
+                    }
+                }
+                val ring = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.TRANSPARENT)
+                    if (on) setStroke(dp(2), col)
+                }
+                val dot = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(col) }
+                val ld = LayerDrawable(arrayOf(ring, dot))
+                ld.setLayerInset(1, dp(4), dp(4), dp(4), dp(4))
+                cell.addView(View(this).apply { background = ld }, LinearLayout.LayoutParams(dp(34), dp(34)))
+                cell.addView(text(name, 10f, if (on) KINARI else USUZUMI).apply { maxLines = 1; setPadding(0, dp(4), 0, 0) })
+                line.addView(cell, LinearLayout.LayoutParams(0, wrap, 1f))
+            }
+            box.addView(line, LinearLayout.LayoutParams(match, wrap))
+        }
+        return box
+    }
+
     // 配色（庵と同じ）：墨 / 白練 / 移ろい を文字の選択肢で。ほかの配色はその下に
     private fun themePicker(): View {
+        if (APPLE) {
+            // 外観：自動／ライト／ダーク（自動は端末のダークモードに合わせる）
+            val v = choice2("theme", Themes.DEFAULT, listOf(Themes.IOS_AUTO to "自動", Themes.IOS_LIGHT.name to "ライト", Themes.IOS_DARK.name to "ダーク"))
+            val pr = getSharedPreferences("kooky_keyboard", Context.MODE_PRIVATE)
+            val l = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, k ->
+                if (k == "theme") refreshUiColors()
+            }
+            themeListener?.let { pr.unregisterOnSharedPreferenceChangeListener(it) }
+            themeListener = l
+            pr.registerOnSharedPreferenceChangeListener(l)
+            return v
+        }
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(choice2("theme", "sumi", listOf("sumi" to "墨", "kinari" to "白練", Themes.UTSUROI to "移ろい")))
         val (rise, set) = ThemeClock.sunTimes()
@@ -1806,8 +2206,9 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        head.addView(text(label, 14f, KINARI), LinearLayout.LayoutParams(0, wrap, 1f))
-        val valueText = text("", 14f, SHU, bold = true).apply {
+        if (APPLE) { box.background = null; box.setPadding(dp(16), dp(10), dp(16), dp(8)); box.tag = CELL }
+        head.addView(text(label, if (APPLE) 17f else 14f, KINARI), LinearLayout.LayoutParams(0, wrap, 1f))
+        val valueText = text("", if (APPLE) 15f else 14f, if (APPLE) USUZUMI else SHU, bold = !APPLE).apply {
             gravity = Gravity.CENTER
             minWidth = dp(52)
         }
@@ -1833,13 +2234,19 @@ class MainActivity : Activity() {
             background = press(KEYC, dp(8).toFloat())
             setOnClickListener { bar.progress = (bar.progress + delta).coerceIn(0, bar.max) }
         }
-        head.addView(stepBtn("−", -1), LinearLayout.LayoutParams(dp(38), dp(34)))
-        head.addView(valueText)
-        head.addView(stepBtn("＋", 1), LinearLayout.LayoutParams(dp(38), dp(34)))
+        if (APPLE) {
+            head.addView(valueText)
+            head.addView(View(this), LinearLayout.LayoutParams(dp(10), 1))
+            head.addView(stepper({ bar.progress = (bar.progress - 1).coerceIn(0, bar.max) }, { bar.progress = (bar.progress + 1).coerceIn(0, bar.max) }))
+        } else {
+            head.addView(stepBtn("−", -1), LinearLayout.LayoutParams(dp(38), dp(34)))
+            head.addView(valueText)
+            head.addView(stepBtn("＋", 1), LinearLayout.LayoutParams(dp(38), dp(34)))
+        }
         box.addView(head)
         box.addView(bar, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(4) })
 
-        box.addView(text("標準に戻す", 11f, USUZUMI).apply {
+        box.addView(text(if (APPLE) "リセット" else "標準に戻す", if (APPLE) 13f else 11f, if (APPLE) SHU else USUZUMI).apply {
             setPadding(0, dp(4), 0, dp(4))
             setOnClickListener { bar.progress = def - lo }
         })
