@@ -100,7 +100,7 @@ class MainActivity : Activity() {
 
     // 面：角はほぼ四角（2dp）。朱→生成りの塗り、ボタン→細い枠、入力欄→ごく薄い面＋細い枠
     private fun box(color: Int, r: Float): GradientDrawable = if (APPLE) GradientDrawable().apply {
-        cornerRadius = dp(10).toFloat()
+        cornerRadius = dp(22).toFloat()
         setColor(when (color) { SHU -> SHU; KEYC, CARD -> RAISED; else -> color })
     } else GradientDrawable().apply {
         cornerRadius = dp(2).toFloat()
@@ -158,31 +158,92 @@ class MainActivity : Activity() {
         }
         progressDrawable = track
         thumb = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
             setColor(Color.WHITE)
-            setStroke(maxOf(1, dp(1) / 2), 0x33000000)
-            setSize(dp(26), dp(26))
+            cornerRadius = dp(12).toFloat()
+            setStroke(maxOf(1, dp(1) / 2), 0x26000000)
+            setSize(dp(38), dp(24))
         }
         splitTrack = false
         background = null
     }
 
-    // iOS のスイッチ（51×31dp）。オンは緑、オフは灰色
+    // iOS 26〜27 のスイッチ（63×28dp）。つまみは横長のカプセル、押している間はガラスのようにふくらむ
     private inner class IosSwitch(var checked: Boolean, val onChange: (Boolean) -> Unit) : View(this@MainActivity) {
         private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        init { setOnClickListener { checked = !checked; invalidate(); onChange(checked) } }
-        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(dp(51), dp(31))
+        private var pos = if (checked) 1f else 0f
+        private var pressedNow = false
+        init {
+            setOnClickListener {
+                checked = !checked
+                android.animation.ValueAnimator.ofFloat(pos, if (checked) 1f else 0f).apply {
+                    duration = 220
+                    interpolator = android.view.animation.DecelerateInterpolator()
+                    addUpdateListener { pos = it.animatedValue as Float; invalidate() }
+                    start()
+                }
+                onChange(checked)
+            }
+        }
+        override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { pressedNow = true; invalidate() }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { pressedNow = false; invalidate() }
+            }
+            return super.onTouchEvent(e)
+        }
+        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(dp(63), dp(28))
         override fun onDraw(c: android.graphics.Canvas) {
             val w = width.toFloat(); val h = height.toFloat(); val r = h / 2
-            p.color = if (checked) ACTIVE else if (lightUi) 0xFFE9E9EA.toInt() else 0xFF39393D.toInt()
+            val off = if (lightUi) 0xFFE9E9EA.toInt() else 0xFF39393D.toInt()
+            p.color = mix(off, ACTIVE, pos)
             c.drawRoundRect(0f, 0f, w, h, r, r, p)
-            val k = r - dp(2)
-            val cx = if (checked) w - r else r
-            p.color = 0x22000000
-            c.drawCircle(cx, r + dp(1), k, p)
-            p.color = Color.WHITE
-            c.drawCircle(cx, r, k, p)
+            // つまみ：横長カプセル（押している間は少し大きく、半透明に）
+            val g = dp(2).toFloat()
+            val kw = dp(39).toFloat() * (if (pressedNow) 1.12f else 1f)
+            val kh = h - g * 2 + (if (pressedNow) dp(4) else 0)
+            val left = g + (w - g * 2 - dp(39)) * pos - (kw - dp(39)) / 2
+            val top = (h - kh) / 2
+            p.color = 0x26000000
+            c.drawRoundRect(left, top + dp(1), left + kw, top + kh + dp(1), kh / 2, kh / 2, p)
+            p.color = if (pressedNow) 0xEEFFFFFF.toInt() else Color.WHITE
+            c.drawRoundRect(left, top, left + kw, top + kh, kh / 2, kh / 2, p)
         }
+    }
+
+    private fun mix(a: Int, b: Int, t: Float): Int {
+        fun ch(sh: Int) = (((a shr sh) and 0xFF) * (1 - t) + ((b shr sh) and 0xFF) * t).toInt()
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+
+    // Liquid Glass 風のボタン面：半透明の面＋ふちの暗い線（iOS 27）＋上側の光
+    private fun glassFace(fill: Int? = null): Drawable {
+        val face = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(fill ?: if (lightUi) 0xD9FFFFFF.toInt() else 0x47787880)
+            setStroke(maxOf(1, dp(1) / 2), if (lightUi) 0x1F000000 else 0x66000000)
+        }
+        val shine = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(if (fill == null && lightUi) 0xCCFFFFFF.toInt() else 0x55FFFFFF, 0x00FFFFFF, 0x00FFFFFF)).apply {
+            shape = GradientDrawable.OVAL
+        }
+        val ld = LayerDrawable(arrayOf(face, shine))
+        ld.setLayerInset(1, dp(1), dp(1), dp(1), dp(1))
+        return RippleDrawable(ColorStateList.valueOf(0x33888888), ld, null)
+    }
+
+    // 丸いガラスのボタン（戻る ‹ ／ 完了 ✓）
+    private fun glassButton(glyph: String, filled: Boolean, onClick: () -> Unit) = TextView(this).apply {
+        text = glyph
+        gravity = Gravity.CENTER
+        textSize = if (glyph == "‹") 26f else 19f
+        setTextColor(if (filled) Color.WHITE else KINARI)
+        typeface = interBold
+        tag = AppFonts.KEEP
+        setPadding(0, 0, 0, if (glyph == "‹") dp(3) else 0)
+        background = glassFace(if (filled) SHU else null)
+        elevation = dp(2).toFloat()
+        setOnClickListener { onClick() }
+        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
     }
 
     // まとまり（セル）の目印。ページを作り終えたら、続いているセルを角丸の箱にまとめる
@@ -199,7 +260,7 @@ class MainActivity : Activity() {
                 if (g == null) {
                     g = LinearLayout(this).apply {
                         orientation = LinearLayout.VERTICAL
-                        background = GradientDrawable().apply { setColor(RAISED); cornerRadius = dp(12).toFloat() }
+                        background = GradientDrawable().apply { setColor(RAISED); cornerRadius = dp(26).toFloat() }
                         clipToOutline = true
                     }
                     c.addView(g, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(8) })
@@ -224,7 +285,7 @@ class MainActivity : Activity() {
         textSize = size * 0.45f
         typeface = interBold
         tag = AppFonts.KEEP
-        background = GradientDrawable().apply { setColor(color); cornerRadius = dp(size) * 0.23f }
+        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(mix(color, Color.WHITE, 0.18f), color)).apply { cornerRadius = dp(size) * 0.28f }
         layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
     }
 
@@ -248,15 +309,16 @@ class MainActivity : Activity() {
     private fun segmented(items: List<String>, selected: () -> Int, onPick: (Int) -> Unit): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = GradientDrawable().apply { setColor(FILL); cornerRadius = dp(9).toFloat() }
-            setPadding(dp(2), dp(2), dp(2), dp(2))
+            background = GradientDrawable().apply { setColor(FILL); cornerRadius = dp(18).toFloat() }
+            setPadding(dp(3), dp(3), dp(3), dp(3))
         }
         val tvs = ArrayList<TextView>()
         fun paint() {
             val now = selected()
             tvs.forEachIndexed { i, tv ->
                 tv.background = if (i == now) GradientDrawable().apply {
-                    setColor(if (lightUi) Color.WHITE else 0xFF636366.toInt()); cornerRadius = dp(7).toFloat()
+                    setColor(if (lightUi) Color.WHITE else 0xFF636366.toInt()); cornerRadius = dp(15).toFloat()
+                    setStroke(maxOf(1, dp(1) / 2), if (lightUi) 0x14000000 else 0x40000000)
                 } else null
                 tv.typeface = if (i == now) interBold else inter
             }
@@ -279,7 +341,7 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply { setColor(FILL); cornerRadius = dp(8).toFloat() }
+            background = GradientDrawable().apply { setColor(FILL); cornerRadius = dp(16).toFloat() }
         }
         row.addView(text("−", 20f, KINARI).apply { gravity = Gravity.CENTER; setOnClickListener { onMinus() } },
             LinearLayout.LayoutParams(dp(46), dp(32)))
@@ -514,19 +576,20 @@ class MainActivity : Activity() {
     private fun pageHeader(c: LinearLayout, title: String) {
         if (APPLE) {
             // iOS のナビゲーションバー：‹ 設定　　タイトル　　完了
-            val nav = android.widget.FrameLayout(this)
-            nav.addView(text("‹ 設定", 17f, SHU).apply {
-                setPadding(0, dp(10), dp(12), dp(10))
-                setOnClickListener { showPage("top") }
-            }, android.widget.FrameLayout.LayoutParams(wrap, wrap, Gravity.START or Gravity.CENTER_VERTICAL))
-            nav.addView(text(title, 17f, KINARI, bold = true).apply { typeface = interBold },
-                android.widget.FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER))
-            nav.addView(text("完了", 17f, SHU, bold = true).apply {
+            // iOS 26〜27：左に ‹ の丸いガラスボタン、右に ✓ の丸いボタン。見出しは大きく左寄せ
+            val nav = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            nav.addView(glassButton("‹", false) { showPage("top") })
+            nav.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            nav.addView(glassButton("✓", true) { finish() })
+            c.addView(nav, LinearLayout.LayoutParams(match, wrap))
+            c.addView(text(title, 34f, KINARI).apply {
                 typeface = interBold
-                setPadding(dp(12), dp(10), 0, dp(10))
-                setOnClickListener { finish() }
-            }, android.widget.FrameLayout.LayoutParams(wrap, wrap, Gravity.END or Gravity.CENTER_VERTICAL))
-            c.addView(nav, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(8) })
+                setPadding(dp(4), dp(6), 0, dp(4))
+            })
             return
         }
         val nav = LinearLayout(this).apply {
@@ -595,12 +658,9 @@ class MainActivity : Activity() {
     private fun buildTopApple() {
         val micOn = getSharedPreferences("kooky_keyboard", Context.MODE_PRIVATE).getString("tb_mic", "off") == "on"
         // 右上：完了
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, dp(4)) }
         bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        bar.addView(text("完了", 17f, SHU, bold = true).apply {
-            setPadding(dp(8), dp(6), dp(4), dp(6))
-            setOnClickListener { finish() }
-        })
+        bar.addView(glassButton("✓", true) { finish() })
         col.addView(bar)
         col.addView(text("Spell", 34f, KINARI).apply {
             typeface = interBold
@@ -911,6 +971,9 @@ class MainActivity : Activity() {
                 c.addView(section("外観"))
                 c.addView(themePicker())
                 c.addView(note("「自動」は端末のダークモードに合わせて、ライトとダークを切り替えます。"))
+                c.addView(section("Liquid Glass"))
+                c.addView(sizeSlider("ガラスの濃さ", "glass", 60, 0, 100))
+                c.addView(note("左ほど透明（クリア）、右ほどしっかりした色（ティント）。キーの面に効きます。"))
                 c.addView(section("アクセントカラー"))
                 c.addView(accentPicker())
                 c.addView(note("改行キー・選んでいる変換候補・オンのボタン・設定画面の文字ボタンなどの色です。"))

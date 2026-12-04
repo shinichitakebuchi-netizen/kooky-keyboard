@@ -93,7 +93,7 @@ class KookyKeyboardService : InputMethodService() {
             listOf("phrase", "clip", "selall", "float", "tilt", "hand", "mic").joinToString("") { if (toolOn(it)) "1" else "0" },
             // 移ろいのときは、今の色（墨／白練）も比べる。日の出・日の入りを過ぎたら次に開いたときに切り替わる
             Themes.current(this).name,
-            pr.getInt("accent", 0), pr.getInt("accent_i", 0),
+            pr.getInt("accent", 0), pr.getInt("accent_i", 0), pr.getInt("glass", 60),
             pr.getInt("bg_trans", 0).coerceIn(0, 90),
             pr.getInt("key_trans", 0).coerceIn(0, 90),
             pr.getLong("bg_image", 0L),
@@ -155,19 +155,56 @@ class KookyKeyboardService : InputMethodService() {
         return RippleDrawable(ColorStateList.valueOf(rip), d, null)
     }
 
-    // Apple風（Spell）のキー：角丸5dp、下に1dpの薄い影。ツールバーなど地と同じ色のものは、影も塗りもなし
+    // Apple風（Spell）のキー：iOS 26〜27 の Liquid Glass に寄せる
+    // ・角丸を大きく（9dp）、下の影はなし
+    // ・ふちに薄い暗い線（iOS 27 の「ふちを暗く」）、上側に明るい光（スペキュラ）
+    // ・「ガラスの濃さ」（glass）で面の不透明さが変わる（0＝クリア、100＝ティント）
+    private var glass = 60
     private fun applePress(color: Int, rip: Int): Drawable {
-        val r = dp(5).toFloat()
+        val r = dp(9).toFloat()
         if (color == pal.bg || color == pal.card || color == Color.TRANSPARENT) {
             return RippleDrawable(ColorStateList.valueOf(rip), null,
                 GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = r })
         }
-        val shadow = GradientDrawable().apply { setColor(keyColor(pal.line)); cornerRadius = r }
-        val face = GradientDrawable().apply { setColor(keyColor(color)); cornerRadius = r }
-        val ld = LayerDrawable(arrayOf(shadow, face))
-        ld.setLayerInset(1, 0, 0, 0, maxOf(1, dp(1)))
+        val light = pal.light
+        val a = (110 + glass * 145 / 100).coerceIn(0, 255)
+        val base = keyColor(color)
+        val faceA = Color.alpha(base) * a / 255
+        val top = blend(base, Color.WHITE, if (light) 0f else 0.10f)
+        val face = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(
+            (faceA shl 24) or (top and 0xFFFFFF), (faceA shl 24) or (base and 0xFFFFFF))).apply {
+            cornerRadius = r
+            setStroke(maxOf(1, dp(1) / 2), if (light) 0x24000000 else 0x55000000)
+        }
+        val shine = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(
+            if (light) 0x66FFFFFF else 0x30FFFFFF, 0x00FFFFFF, 0x00FFFFFF)).apply { cornerRadius = r }
+        val ld = LayerDrawable(arrayOf(face, shine))
+        val hl = maxOf(1, dp(1) / 2)
+        ld.setLayerInset(1, hl, hl, hl, hl)
         return RippleDrawable(ColorStateList.valueOf(rip), ld, null)
     }
+
+    private fun blend(c1: Int, c2: Int, t: Float): Int {
+        fun ch(sh: Int) = (((c1 shr sh) and 0xFF) * (1 - t) + ((c2 shr sh) and 0xFF) * t).toInt()
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+
+    // Spell の地：上の角を丸めたガラスの板（上のふちに細い光）
+    private fun appleBoard(): Drawable {
+        val r = dp(26).toFloat()
+        val c = bgColor()
+        val board = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(
+            blendA(c, Color.WHITE, if (pal.light) 0.25f else 0.06f), c)).apply {
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        }
+        val edge = GradientDrawable().apply {
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            setColor(Color.TRANSPARENT)
+            setStroke(maxOf(1, dp(1) / 2), if (pal.light) 0x99FFFFFF.toInt() else 0x33FFFFFF)
+        }
+        return LayerDrawable(arrayOf(board, edge))
+    }
+    private fun blendA(c: Int, w: Int, t: Float) = (Color.alpha(c) shl 24) or (blend(c, w, t) and 0xFFFFFF)
 
     // キーボードの文字は端末の標準（ゴシック）。設定の「文字」は設定画面だけに効く
     private fun tf(bold: Boolean): Typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
@@ -284,7 +321,7 @@ class KookyKeyboardService : InputMethodService() {
     }
 
     // 見た目の設定（高さ・色・透過など）が変わったら、表示中のキーボードをすぐ作り直す
-    private val lookKeys = setOf("height_pct", "onehand_pct", "theme", "bg_trans", "key_trans", "bg_image", "bg_crop", "float_pct", "nav_mode", "tilt_deg", "tilt_dir", "tilt_on", "flick_pct", "accent", "accent_i", "tb_phrase", "tb_clip", "tb_selall", "tb_float", "tb_tilt", "tb_hand", "tb_mic", "touch_dx", "touch_dy", "flick_rot", "flick_th", Calib.PREF_ON)
+    private val lookKeys = setOf("height_pct", "onehand_pct", "theme", "bg_trans", "key_trans", "bg_image", "bg_crop", "float_pct", "nav_mode", "tilt_deg", "tilt_dir", "tilt_on", "flick_pct", "accent", "accent_i", "glass", "tb_phrase", "tb_clip", "tb_selall", "tb_float", "tb_tilt", "tb_hand", "tb_mic", "touch_dx", "touch_dy", "flick_rot", "flick_th", Calib.PREF_ON)
     private val rebuildLook = Runnable {
         if (isInputViewShown && lookKey() != builtLook) {
             stopRepeat()
@@ -317,6 +354,7 @@ class KookyKeyboardService : InputMethodService() {
         pal = Themes.current(this)
         bgTrans = prefs().getInt("bg_trans", 0).coerceIn(0, 90)
         keyTrans = prefs().getInt("key_trans", 0).coerceIn(0, 90)
+        glass = prefs().getInt("glass", 60).coerceIn(0, 100)
         builtLook = lookKey()
         // 透過したときに後ろが見えるよう、キーボードの窓自体の背景を消す
         window?.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -338,6 +376,7 @@ class KookyKeyboardService : InputMethodService() {
                     LayerDrawable(arrayOf(CropAnimDrawable(anim, BgImage.crop(this@KookyKeyboardService)), ColorDrawable(bgColor())))
                 }
                 img != null -> LayerDrawable(arrayOf(CropDrawable(img, BgImage.crop(this@KookyKeyboardService)), ColorDrawable(bgColor())))
+                pal.apple && !floating -> appleBoard()
                 else -> ColorDrawable(bgColor())
             }
             startBgAnim()
